@@ -56,6 +56,10 @@ class HomeScreen extends ConsumerWidget {
             padding: const EdgeInsets.all(AppSpacing.lg),
             children: [
               CompactHeader(
+                leading: UserAvatar(
+                  imageUrl: profile.avatarUrl,
+                  name: profile.name,
+                ),
                 title: 'Hi, ${profile.name}',
                 subtitle: '${profile.streakDays}-day study streak',
                 trailing: BandBadge(

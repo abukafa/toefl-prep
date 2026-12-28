@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 
 import '../../features/admin/admin_dashboard_screen.dart';
 import '../../features/auth/login_screen.dart';
-import '../../features/auth/register_screen.dart';
 import '../../features/cohort/cohort_screen.dart';
 import '../../features/cohort/streak_celebration_screen.dart';
 import '../../features/drills/drill_runner_screen.dart';
@@ -28,8 +27,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       final auth = ref.read(authControllerProvider);
       final hasAccess = auth.hasAccess;
-      final isAuthRoute = state.matchedLocation == '/login' ||
-          state.matchedLocation == '/register';
+      final isAuthRoute = state.matchedLocation == '/login';
 
       if (!hasAccess && !isAuthRoute) {
         return '/login';
@@ -51,10 +49,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/login',
         builder: (context, state) => const LoginScreen(),
-      ),
-      GoRoute(
-        path: '/register',
-        builder: (context, state) => const RegisterScreen(),
       ),
       GoRoute(
         path: '/admin',
@@ -109,7 +103,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/admin/users',
-                builder: (context, state) => const AdminUsersView(),
+                builder: (context, state) => const AdminUsersPage(),
               ),
             ],
           ),

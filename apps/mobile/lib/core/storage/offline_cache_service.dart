@@ -22,6 +22,7 @@ class OfflineCacheService {
   static const String _keyAuthToken = 'toefl_auth_access_token';
   static const String _keyAuthEmail = 'toefl_auth_email';
   static const String _keyAuthRole = 'toefl_auth_role';
+  static const String _keyAuthAvatarUrl = 'toefl_auth_avatar_url';
 
   String? getAuthToken() {
     final token = _prefs.getString(_keyAuthToken);
@@ -57,9 +58,26 @@ class OfflineCacheService {
     }
   }
 
+  String? getAuthAvatarUrl() {
+    final url = _prefs.getString(_keyAuthAvatarUrl);
+    if (url == null || url.isEmpty) return null;
+    return url;
+  }
+
+  Future<void> setAuthAvatarUrl(String? url) async {
+    if (url == null || url.isEmpty) {
+      await _prefs.remove(_keyAuthAvatarUrl);
+    } else {
+      await _prefs.setString(_keyAuthAvatarUrl, url);
+    }
+  }
+
+  Future<void> clearAuth() => clearAuthSession();
+
   Future<void> clearAuthSession() async {
     await _prefs.remove(_keyAuthToken);
     await _prefs.remove(_keyAuthRole);
+    await _prefs.remove(_keyAuthAvatarUrl);
   }
 
   Set<String> getCachedDrillIds() {

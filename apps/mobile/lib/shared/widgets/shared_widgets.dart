@@ -7,3 +7,4 @@ export 'metric_card.dart';
 export 'option_tile.dart';
 export 'primary_cta_button.dart';
 export 'skill_progress_bar.dart';
+export 'user_avatar.dart';

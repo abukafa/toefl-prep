@@ -6,6 +6,7 @@ import 'package:shelf/shelf_io.dart';
 import 'package:api/app.dart';
 import 'package:api/repositories/toefl_repository.dart';
 import 'package:api/services/ai_speaking_service.dart';
+import 'package:api/services/google_auth_service.dart';
 import 'package:api/utils/token_service.dart';
 
 Future<void> main(List<String> args) async {
@@ -21,11 +22,15 @@ Future<void> main(List<String> args) async {
   final aiSpeakingService = AiSpeakingService(
     config: AiSpeakingConfig.fromEnvironment(env),
   );
+  final googleAuthService = GoogleAuthService(
+    config: GoogleAuthConfig.fromEnvironment(env),
+  );
 
   final handler = buildToeflApp(
     repository: repository,
     tokenService: tokenService,
     aiSpeakingService: aiSpeakingService,
+    googleAuthService: googleAuthService,
     enableRequestLogging: true,
   );
 

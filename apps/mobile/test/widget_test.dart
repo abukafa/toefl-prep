@@ -169,7 +169,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(Image), findsOneWidget);
-    expect(find.text('Sign In'), findsNWidgets(2));
+    expect(find.text('Continue with Google'), findsOneWidget);
+    expect(find.byType(TextFormField), findsNothing);
     expect(find.text('Offline Demo'), findsNothing);
   });
 
@@ -284,48 +285,6 @@ void main() {
     expect(find.text('Estimated Band 5.0 / 6.0'), findsOneWidget);
     expect(
       find.text('Clear structure and polite academic tone.'),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('ToeflApp navigates to RegisterScreen and validates poltekkes email', (
-    WidgetTester tester,
-  ) async {
-    SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
-    final cache = OfflineCacheService(prefs);
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          sharedPreferencesProvider.overrideWithValue(prefs),
-          apiClientProvider.overrideWithValue(_TestApiClient(cache)),
-        ],
-        child: const ToeflApp(),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text("Don't have an account? Register"));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Create Account'), findsNWidgets(2));
-    expect(find.textContaining('Class TOEFL-A'), findsOneWidget);
-
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Full Name'),
-      'Alya Putri',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Poltekkes Email'),
-      'alya@gmail.com',
-    );
-    await tester.ensureVisible(find.widgetWithText(ElevatedButton, 'Create Account'));
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Create Account'));
-    await tester.pumpAndSettle();
-
-    expect(
-      find.text('Email domain must contain "poltekkes"'),
       findsOneWidget,
     );
   });

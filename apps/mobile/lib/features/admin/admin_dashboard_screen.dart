@@ -8,7 +8,6 @@ import '../../core/network/api_client.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../shared/widgets/shared_widgets.dart';
-import 'admin_master_data_views.dart';
 
 export 'admin_master_data_views.dart';
 
@@ -39,7 +38,17 @@ class AdminShellScaffold extends ConsumerWidget {
       appBar: isWide
           ? null
           : AppBar(
-              title: const Text('TOEFL Lab & Admin'),
+              title: Row(
+                children: [
+                  UserAvatar(
+                    imageUrl: profile?.avatarUrl,
+                    name: profile?.name ?? 'Staff',
+                    size: 32,
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  const Text('TOEFL Lab'),
+                ],
+              ),
               actions: [
                 IconButton(
                   icon: const Icon(Icons.logout_rounded),
@@ -63,7 +72,7 @@ class AdminShellScaffold extends ConsumerWidget {
                     const Divider(),
                     _SidebarTile(
                       icon: Icons.people_outline_rounded,
-                      label: 'Users & Kuota AI',
+                      label: 'Users',
                       selected: currentIndex == 5,
                       onTap: () {
                         Navigator.of(context).pop();
@@ -95,16 +104,16 @@ class AdminShellScaffold extends ConsumerWidget {
       bottomNavigationBar: isWide
           ? null
           : NavigationBar(
-              selectedIndex: currentIndex < 5 ? currentIndex : 0,
+              selectedIndex: currentIndex <= 5 ? currentIndex : 0,
               onDestinationSelected: _goToBranch,
               destinations: const [
                 NavigationDestination(
                   icon: Icon(Icons.dashboard_outlined),
-                  label: 'Overview',
+                  label: 'Board',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.library_books_outlined),
-                  label: 'Questions',
+                  label: 'Quest',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.bolt_rounded),
@@ -112,11 +121,15 @@ class AdminShellScaffold extends ConsumerWidget {
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.computer_rounded),
-                  label: 'Mock Lab',
+                  label: 'Mock',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.download_rounded),
                   label: 'Export',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.people_outline_rounded),
+                  label: 'Users',
                 ),
               ],
             ),
@@ -137,17 +150,30 @@ class AdminShellScaffold extends ConsumerWidget {
                   children: [
                     Padding(
                       padding: const EdgeInsets.all(AppSpacing.lg),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      child: Row(
                         children: [
-                          Text(
-                            'Lab & Cohort',
-                            style: Theme.of(context).textTheme.titleLarge,
+                          UserAvatar(
+                            imageUrl: profile?.avatarUrl,
+                            name: profile?.name ?? 'Staff',
                           ),
-                          const SizedBox(height: AppSpacing.xs),
-                          BandBadge(
-                            label: (profile?.role ?? 'staff').toUpperCase(),
-                            tone: BandBadgeTone.teal,
+                          const SizedBox(width: AppSpacing.md),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  profile?.name ?? 'Lab & Cohort',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.titleMedium,
+                                ),
+                                const SizedBox(height: AppSpacing.xs),
+                                BandBadge(
+                                  label: (profile?.role ?? 'staff').toUpperCase(),
+                                  tone: BandBadgeTone.teal,
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                       ),
@@ -200,7 +226,7 @@ class AdminShellScaffold extends ConsumerWidget {
                     ),
                     _SidebarTile(
                       icon: Icons.people_outline_rounded,
-                      label: 'Users & Kuota AI',
+                      label: 'Users',
                       selected: currentIndex == 5,
                       onTap: () => _goToBranch(5),
                     ),
@@ -1990,6 +2016,323 @@ class _SidebarTile extends StatelessWidget {
       selected: selected,
       selectedTileColor: AppColors.primaryTealSoft,
       onTap: onTap,
+    );
+  }
+}
+
+/// Route `/admin/users`.
+class AdminUsersPage extends ConsumerStatefulWidget {
+  const AdminUsersPage({super.key});
+
+  @override
+  ConsumerState<AdminUsersPage> createState() => _AdminUsersPageState();
+}
+
+class _AdminUsersPageState extends ConsumerState<AdminUsersPage> {
+  bool _loading = true;
+  String? _error;
+  List<AdminUserItem> _users = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadUsers();
+  }
+
+  Future<void> _loadUsers() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final users = await ref.read(apiClientProvider).fetchAdminUsers();
+      if (!mounted) return;
+      setState(() {
+        _users = users;
+        _loading = false;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.message;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _openInviteDialog() async {
+    final formKey = GlobalKey<FormState>();
+    final emailCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    String selectedRole = 'student';
+
+    final invited = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          backgroundColor: AppColors.cardWhite,
+          title: const Text('Invite User'),
+          content: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(
+                    labelText: 'Google Email',
+                    hintText: 'user@gmail.com',
+                  ),
+                  validator: (v) {
+                    final value = v?.trim() ?? '';
+                    if (value.isEmpty || !value.contains('@')) {
+                      return 'Enter a valid email address';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: AppSpacing.md),
+                TextFormField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Name (Optional)',
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                DropdownButtonFormField<String>(
+                  value: selectedRole,
+                  decoration: const InputDecoration(labelText: 'Role'),
+                  items: const [
+                    DropdownMenuItem(value: 'student', child: Text('Student')),
+                    DropdownMenuItem(
+                      value: 'lecturer',
+                      child: Text('Lecturer'),
+                    ),
+                    DropdownMenuItem(value: 'admin', child: Text('Admin')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      setDialog(() => selectedRole = v);
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (formKey.currentState?.validate() ?? false) {
+                  Navigator.of(ctx).pop(true);
+                }
+              },
+              child: const Text('Send Invite'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (invited != true || !mounted) return;
+
+    try {
+      await ref.read(apiClientProvider).inviteAdminUser(
+            email: emailCtrl.text.trim(),
+            role: selectedRole,
+            name: nameCtrl.text.trim().isEmpty ? null : nameCtrl.text.trim(),
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('User invited successfully'),
+          backgroundColor: AppColors.successEmerald,
+        ),
+      );
+      await _loadUsers();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: AppColors.errorCoral,
+        ),
+      );
+    }
+  } 
+
+  Future<void> _changeRole(AdminUserItem user, String nextRole) async {
+    if (user.role == nextRole) return;
+    try {
+      await ref.read(apiClientProvider).updateAdminUserRole(
+            userId: user.id,
+            role: nextRole,
+          );
+      if (!mounted) return;
+      await _loadUsers();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: AppColors.errorCoral,
+        ),
+      );
+    }
+  }
+
+  BandBadgeTone _roleTone(String role) {
+    switch (role) {
+      case 'admin':
+        return BandBadgeTone.lime;
+      case 'lecturer':
+        return BandBadgeTone.teal;
+      default:
+        return BandBadgeTone.neutral;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final currentRole = ref.watch(profileProvider).value?.role ??
+        ref.watch(authControllerProvider).role;
+    final isAdmin = currentRole == 'admin';
+
+    return ListView(
+      padding: const EdgeInsets.all(AppSpacing.xl),
+      children: [
+        CompactHeader(
+          title: 'Users',
+          subtitle: '${_users.length} accounts',
+          trailing: isAdmin
+              ? PrimaryCtaButton(
+                  label: 'Invite User',
+                  isFullWidth: false,
+                  leadingIcon: Icons.person_add_alt_1_rounded,
+                  onPressed: _openInviteDialog,
+                )
+              : const BandBadge(
+                  label: 'Read-only',
+                  tone: BandBadgeTone.neutral,
+                ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        if (_loading)
+          const Center(child: CircularProgressIndicator())
+        else if (_error != null)
+          Column(
+            children: [
+              FeedbackBanner(
+                title: 'Failed to load users',
+                reason: _error!,
+                tone: FeedbackTone.error,
+              ),
+              const SizedBox(height: AppSpacing.md),
+              PrimaryCtaButton(
+                label: 'Retry',
+                isFullWidth: false,
+                onPressed: _loadUsers,
+              ),
+            ],
+          )
+        else if (_users.isEmpty)
+          const FeedbackBanner(
+            title: 'No users found',
+            reason: 'Invite a Google user to get started.',
+            tone: FeedbackTone.info,
+          )
+        else
+          for (final user in _users) ...[
+            Container(
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              decoration: BoxDecoration(
+                color: AppColors.cardWhite,
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                border: Border.all(color: AppColors.borderSubtle),
+                boxShadow: AppShadows.subtleCard,
+              ),
+              child: Row(
+                children: [
+                  UserAvatar(
+                    imageUrl: user.avatarUrl,
+                    name: user.name.isNotEmpty ? user.name : user.email,
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          user.name.isNotEmpty ? user.name : user.email,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        Text(
+                          user.email,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        Wrap(
+                          spacing: AppSpacing.xs,
+                          runSpacing: AppSpacing.xs,
+                          children: [
+                            BandBadge(
+                              label: user.authStatus.toLowerCase() == 'invited'
+                                  ? 'Invited'
+                                  : 'Active',
+                              tone: user.authStatus.toLowerCase() == 'invited'
+                                  ? BandBadgeTone.warning
+                                  : BandBadgeTone.teal,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (isAdmin) ...[
+                    const SizedBox(width: AppSpacing.sm),
+                    DropdownButton<String>(
+                      value: const ['student', 'lecturer', 'admin']
+                              .contains(user.role)
+                          ? user.role
+                          : 'student',
+                      underline: const SizedBox.shrink(),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'student',
+                          child: Text('Student'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'lecturer',
+                          child: Text('Lecturer'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'admin',
+                          child: Text('Admin'),
+                        ),
+                      ],
+                      onChanged: (next) {
+                        if (next != null) {
+                          _changeRole(user, next);
+                        }
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+          ],
+      ],
     );
   }
 }

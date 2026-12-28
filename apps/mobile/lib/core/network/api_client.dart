@@ -87,9 +87,10 @@ class ApiClient {
           handler.next(options);
         },
         onError: (err, handler) async {
-          final isLoginCall = err.requestOptions.path.endsWith('/auth/login');
+          final isLoginCall = err.requestOptions.path.endsWith('/auth/google') ||
+              err.requestOptions.path.endsWith('/auth/login');
           if (err.response?.statusCode == 401 && !isLoginCall) {
-            await _cache.clearAuthSession();
+            await _cache.clearAuth();
             onUnauthorized?.call();
           }
           handler.next(err);
@@ -120,29 +121,25 @@ class ApiClient {
     }
   }
 
-  /// Registers a new student via `POST /auth/register` and persists JWT.
-  Future<String> register({
-    required String name,
-    required String email,
-    required String password,
-    required String cohortId,
-    required double targetBand,
-    required bool voiceRetention,
-    required bool campusAnalytics,
+  /// Authenticates via Google Sign-In (`POST /auth/google`) and persists session.
+  Future<String> loginWithGoogle({
+    String? idToken,
+    String? accessToken,
   }) async {
+    if ((idToken == null || idToken.isEmpty) &&
+        (accessToken == null || accessToken.isEmpty)) {
+      throw const ApiException(
+        code: 'GOOGLE_TOKEN_MISSING',
+        message: 'Google sign-in did not return an authentication token.',
+      );
+    }
     try {
       final response = await _dio.post<Map<String, dynamic>>(
-        '/auth/register',
+        '/auth/google',
         data: {
-          'name': name.trim(),
-          'email': email.trim(),
-          'password': password,
-          'cohortId': cohortId,
-          'targetBand': targetBand,
-          'privacyConsent': {
-            'voiceRetention': voiceRetention,
-            'campusAnalytics': campusAnalytics,
-          },
+          if (idToken != null && idToken.isNotEmpty) 'idToken': idToken,
+          if (accessToken != null && accessToken.isNotEmpty)
+            'accessToken': accessToken,
         },
       );
       final data = response.data?['data'] as Map<String, dynamic>?;
@@ -153,45 +150,24 @@ class ApiClient {
           message: 'Server did not return an access token.',
         );
       }
-      await _cache.setAuthToken(token);
-      await _cache.setAuthEmail(email.trim());
-      await _cache.setAuthRole('student');
-      return token;
-    } on DioException catch (e) {
-      throw ApiException.fromDio(e);
-    }
-  }
-
-  /// Authenticates against `POST /auth/login` and persists the JWT token.
-  Future<String> login({
-    required String email,
-    required String password,
-  }) async {
-    try {
-      final response = await _dio.post<Map<String, dynamic>>(
-        '/auth/login',
-        data: {'email': email.trim(), 'password': password},
-      );
-      final data = response.data?['data'] as Map<String, dynamic>?;
-      final token = data?['accessToken'] as String?;
-      if (token == null || token.isEmpty) {
-        throw const ApiException(
-          code: 'INVALID_RESPONSE',
-          message: 'Server did not return an access token.',
-        );
-      }
-      await _cache.setAuthToken(token);
-      await _cache.setAuthEmail(email.trim());
       final user = data?['user'] as Map<String, dynamic>?;
       final role = user?['role'] as String? ?? 'student';
+      final email = user?['email'] as String?;
+      final avatarUrl = user?['avatarUrl'] as String?;
+
+      await _cache.setAuthToken(token);
       await _cache.setAuthRole(role);
+      if (email != null && email.isNotEmpty) {
+        await _cache.setAuthEmail(email);
+      }
+      await _cache.setAuthAvatarUrl(avatarUrl);
       return token;
     } on DioException catch (e) {
       throw ApiException.fromDio(e);
     }
   }
 
-  Future<void> logout() => _cache.clearAuthSession();
+  Future<void> logout() => _cache.clearAuth();
 
   Future<UserProfile> fetchProfile() async {
     try {
@@ -678,13 +654,42 @@ class ApiClient {
     }
   }
 
+  Future<AdminUserItem> inviteAdminUser({
+    required String email,
+    required String role,
+    String? name,
+  }) async {
+    try {
+      final response = await _dio.post<Map<String, dynamic>>(
+        '/admin/users/invite',
+        data: {
+          'email': email.trim(),
+          'role': role,
+          if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+        },
+      );
+      return AdminUserItem.fromJson(
+        response.data!['data'] as Map<String, dynamic>,
+      );
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  Future<AdminUserItem> updateAdminUserRole({
+    required String userId,
+    required String role,
+  }) {
+    return updateAdminUser(userId, {'role': role});
+  }
+
   Future<AdminUserItem> updateAdminUser(
     String id,
     Map<String, dynamic> payload,
   ) async {
     try {
       final response = await _dio.patch<Map<String, dynamic>>(
-        '/admin/users/$id',
+        '/admin/users/$id/role',
         data: payload,
       );
       return AdminUserItem.fromJson(

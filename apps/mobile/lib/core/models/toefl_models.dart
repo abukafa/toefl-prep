@@ -5,6 +5,7 @@ class UserProfile {
     required this.name,
     required this.email,
     required this.role,
+    this.avatarUrl,
     required this.cohortName,
     required this.institution,
     required this.targetBand,
@@ -22,6 +23,7 @@ class UserProfile {
   final String name;
   final String email;
   final String role;
+  final String? avatarUrl;
   final String cohortName;
   final String institution;
   final double targetBand;
@@ -38,6 +40,7 @@ class UserProfile {
   int get aiCreditsRemaining => (aiCreditsLimit - aiCreditsUsed).clamp(0, aiCreditsLimit);
 
   UserProfile copyWith({
+    String? avatarUrl,
     double? currentBand,
     int? todayMinutes,
     int? streakDays,
@@ -50,6 +53,7 @@ class UserProfile {
       name: name,
       email: email,
       role: role,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
       cohortName: cohortName,
       institution: institution,
       targetBand: targetBand,
@@ -75,6 +79,7 @@ class UserProfile {
       name: json['name'] as String? ?? '',
       email: json['email'] as String? ?? '',
       role: json['role'] as String? ?? 'student',
+      avatarUrl: json['avatarUrl'] as String?,
       cohortName: cohort['name'] as String? ?? '',
       institution: cohort['institution'] as String? ?? '',
       targetBand: (json['targetBand'] as num?)?.toDouble() ?? 0.0,
@@ -550,6 +555,8 @@ class AdminUserItem {
     required this.name,
     required this.email,
     required this.role,
+    this.avatarUrl,
+    this.authStatus = 'active',
     this.cohortId,
     required this.targetBand,
     required this.currentBand,
@@ -561,6 +568,8 @@ class AdminUserItem {
   final String name;
   final String email;
   final String role;
+  final String? avatarUrl;
+  final String authStatus;
   final String? cohortId;
   final double targetBand;
   final double currentBand;
@@ -573,6 +582,8 @@ class AdminUserItem {
       name: json['name'] as String? ?? '',
       email: json['email'] as String? ?? '',
       role: json['role'] as String? ?? 'student',
+      avatarUrl: json['avatarUrl'] as String?,
+      authStatus: json['authStatus'] as String? ?? 'active',
       cohortId: json['cohortId'] as String?,
       targetBand: (json['targetBand'] as num?)?.toDouble() ?? 5.5,
       currentBand: (json['currentBand'] as num?)?.toDouble() ?? 0.0,

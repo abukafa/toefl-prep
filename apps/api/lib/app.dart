@@ -3,6 +3,7 @@ import 'package:shelf/shelf.dart';
 import 'repositories/toefl_repository.dart';
 import 'routes/api_router.dart';
 import 'services/ai_speaking_service.dart';
+import 'services/google_auth_service.dart';
 import 'services/media_storage_service.dart';
 import 'utils/http_response.dart';
 import 'utils/token_service.dart';
@@ -60,6 +61,7 @@ Handler buildToeflApp({
   TokenService? tokenService,
   MediaStorageService? mediaStorageService,
   AiSpeakingService? aiSpeakingService,
+  GoogleAuthService? googleAuthService,
   bool enableRequestLogging = false,
 }) {
   final tokens = tokenService ?? TokenService();
@@ -68,6 +70,7 @@ Handler buildToeflApp({
     tokenService: tokens,
     mediaStorageService: mediaStorageService,
     aiSpeakingService: aiSpeakingService,
+    googleAuthService: googleAuthService,
   );
 
   var pipeline = const Pipeline();

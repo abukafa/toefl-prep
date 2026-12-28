@@ -44,6 +44,10 @@ class CohortScreen extends ConsumerWidget {
             padding: const EdgeInsets.all(AppSpacing.lg),
             children: [
               CompactHeader(
+                leading: UserAvatar(
+                  imageUrl: profile?.avatarUrl,
+                  name: profile?.name ?? analytics.cohortName,
+                ),
                 title: 'Cohort & Analytics',
                 subtitle: analytics.cohortName,
                 trailing: BandBadge(

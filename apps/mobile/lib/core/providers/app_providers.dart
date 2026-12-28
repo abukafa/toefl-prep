@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/toefl_models.dart';
@@ -27,12 +29,14 @@ class AuthState {
   const AuthState({
     required this.isAuthenticated,
     this.role = 'student',
+    this.avatarUrl,
     this.isLoading = false,
     this.errorMessage,
   });
 
   final bool isAuthenticated;
   final String role;
+  final String? avatarUrl;
   final bool isLoading;
   final String? errorMessage;
 
@@ -42,6 +46,7 @@ class AuthState {
   AuthState copyWith({
     bool? isAuthenticated,
     String? role,
+    String? avatarUrl,
     bool? isLoading,
     String? errorMessage,
     bool clearError = false,
@@ -49,6 +54,7 @@ class AuthState {
     return AuthState(
       isAuthenticated: isAuthenticated ?? this.isAuthenticated,
       role: role ?? this.role,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
       isLoading: isLoading ?? this.isLoading,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
@@ -56,97 +62,101 @@ class AuthState {
 }
 
 class AuthController extends Notifier<AuthState> {
+  static const String _googleClientId = String.fromEnvironment(
+    'GOOGLE_CLIENT_ID',
+    defaultValue:
+        '657327721751-9sc013skbeocpdlq8qvg5lnifnf0rer1.apps.googleusercontent.com',
+  );
+  static bool _googleInitialized = false;
+
   @override
   AuthState build() {
     final cache = ref.watch(offlineCacheServiceProvider);
     final token = cache.getAuthToken();
     final role = cache.getAuthRole() ?? 'student';
+    final avatarUrl = cache.getAuthAvatarUrl();
     return AuthState(
       isAuthenticated: token != null && token.isNotEmpty,
       role: role,
+      avatarUrl: avatarUrl,
     );
   }
 
-  Future<bool> login({
-    required String email,
-    required String password,
-  }) async {
+  Future<bool> signInWithGoogle() async {
     state = state.copyWith(isLoading: true, clearError: true);
     try {
-      await ref.read(apiClientProvider).login(
-            email: email,
-            password: password,
+      if (!_googleInitialized) {
+        await GoogleSignIn.instance.initialize(
+          clientId: kIsWeb ? _googleClientId : null,
+          serverClientId: kIsWeb ? null : _googleClientId,
+        );
+        _googleInitialized = true;
+      }
+
+      String? idToken;
+      String? accessToken;
+
+      if (GoogleSignIn.instance.supportsAuthenticate()) {
+        final account = await GoogleSignIn.instance.authenticate();
+        idToken = account.authentication.idToken;
+        try {
+          final authz = await account.authorizationClient.authorizationForScopes(
+            const ['email', 'profile'],
           );
-      final role = ref.read(offlineCacheServiceProvider).getAuthRole() ?? 'student';
+          accessToken = authz?.accessToken;
+        } catch (_) {}
+      } else {
+        // Web (google_sign_in_web): authenticate() is unsupported; use OAuth2 scope popup.
+        final authz = await GoogleSignIn.instance.authorizationClient
+            .authorizeScopes(const ['email', 'profile']);
+        accessToken = authz.accessToken;
+      }
+
+      await ref.read(apiClientProvider).loginWithGoogle(
+            idToken: idToken,
+            accessToken: accessToken,
+          );
+      final cache = ref.read(offlineCacheServiceProvider);
+      final role = cache.getAuthRole() ?? 'student';
+      final avatarUrl = cache.getAuthAvatarUrl();
       state = AuthState(
         isAuthenticated: true,
         role: role,
+        avatarUrl: avatarUrl,
         isLoading: false,
       );
       ref.invalidate(profileProvider);
       ref.invalidate(drillsProvider);
       ref.invalidate(cohortAnalyticsProvider);
       return true;
+    } on GoogleSignInException catch (e) {
+      final isCanceled = e.code == GoogleSignInExceptionCode.canceled;
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: isCanceled
+            ? 'Google sign-in was canceled.'
+            : (e.description ?? 'Google sign-in failed.'),
+      );
+      return false;
     } on ApiException catch (e) {
       state = state.copyWith(
         isLoading: false,
         errorMessage: e.message,
       );
       return false;
-    } catch (_) {
+    } catch (e) {
       state = state.copyWith(
         isLoading: false,
-        errorMessage: 'Unable to sign in. Please try again.',
-      );
-      return false;
-    }
-  }
-
-  Future<bool> register({
-    required String name,
-    required String email,
-    required String password,
-    required String cohortId,
-    required double targetBand,
-    required bool voiceRetention,
-    required bool campusAnalytics,
-  }) async {
-    state = state.copyWith(isLoading: true, clearError: true);
-    try {
-      await ref.read(apiClientProvider).register(
-            name: name,
-            email: email,
-            password: password,
-            cohortId: cohortId,
-            targetBand: targetBand,
-            voiceRetention: voiceRetention,
-            campusAnalytics: campusAnalytics,
-          );
-      state = const AuthState(
-        isAuthenticated: true,
-        role: 'student',
-        isLoading: false,
-      );
-      ref.invalidate(profileProvider);
-      ref.invalidate(drillsProvider);
-      ref.invalidate(cohortAnalyticsProvider);
-      return true;
-    } on ApiException catch (e) {
-      state = state.copyWith(
-        isLoading: false,
-        errorMessage: e.message,
-      );
-      return false;
-    } catch (_) {
-      state = state.copyWith(
-        isLoading: false,
-        errorMessage: 'Unable to register. Please try again.',
+        errorMessage: 'Unable to sign in with Google: $e',
       );
       return false;
     }
   }
 
   Future<void> logout() async {
+    try {
+      await GoogleSignIn.instance.signOut();
+    } catch (_) {}
     await ref.read(apiClientProvider).logout();
     state = const AuthState(
       isAuthenticated: false,

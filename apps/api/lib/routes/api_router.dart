@@ -10,6 +10,7 @@ import '../middleware/ai_credit_guard.dart';
 import '../middleware/auth_middleware.dart';
 import '../repositories/toefl_repository.dart';
 import '../services/ai_speaking_service.dart';
+import '../services/google_auth_service.dart';
 import '../services/media_storage_service.dart';
 import '../utils/http_response.dart';
 import '../utils/token_service.dart';
@@ -21,17 +22,21 @@ class ToeflApiRouter {
     required this.tokenService,
     MediaStorageService? mediaStorageService,
     AiSpeakingService? aiSpeakingService,
+    GoogleAuthService? googleAuthService,
   })  : _aiCreditGuard = AiCreditGuardMiddleware(repository),
         _mediaStorage = mediaStorageService ??
             MediaStorageService(MediaStorageConfig.fromEnvironment()),
         _aiSpeakingService = aiSpeakingService ??
-            AiSpeakingService(config: AiSpeakingConfig.fromEnvironment());
+            AiSpeakingService(config: AiSpeakingConfig.fromEnvironment()),
+        _googleAuthService = googleAuthService ??
+            GoogleAuthService(config: GoogleAuthConfig.fromEnvironment());
 
   final ToeflRepository repository;
   final TokenService tokenService;
   final AiCreditGuardMiddleware _aiCreditGuard;
   final MediaStorageService _mediaStorage;
   final AiSpeakingService _aiSpeakingService;
+  final GoogleAuthService _googleAuthService;
 
   Handler get handler {
     final router = Router();
@@ -50,6 +55,7 @@ class ToeflApiRouter {
     // 4.1 Auth & Profile
     router.get('/api/v1/cohorts/public', _listPublicCohortsHandler);
     router.post('/api/v1/auth/register', _registerHandler);
+    router.post('/api/v1/auth/google', _googleAuthHandler);
     router.post('/api/v1/auth/login', _loginHandler);
     router.get('/api/v1/me', Pipeline().addMiddleware(auth).addHandler(_meHandler));
     router.patch(
@@ -173,6 +179,20 @@ class ToeflApiRouter {
           .addMiddleware(auth)
           .addMiddleware(staffOnly)
           .addHandler(_adminListUsersHandler),
+    );
+    router.post(
+      '/api/v1/admin/users/invite',
+      Pipeline()
+          .addMiddleware(auth)
+          .addMiddleware(adminOnly)
+          .addHandler(_adminInviteUserHandler),
+    );
+    router.patch(
+      '/api/v1/admin/users/<id>/role',
+      Pipeline()
+          .addMiddleware(auth)
+          .addMiddleware(adminOnly)
+          .addHandler(_adminUpdateUserRoleHandler),
     );
     router.post(
       '/api/v1/admin/users',
@@ -358,7 +378,7 @@ class ToeflApiRouter {
     }
   }
 
-  Future<Response> _loginHandler(Request request) async {
+  Future<Response> _googleAuthHandler(Request request) async {
     final body = await _readJsonBody(request);
     if (body == null) {
       return ApiResponse.error(
@@ -368,38 +388,30 @@ class ToeflApiRouter {
       );
     }
 
-    final email = (body['email'] as String?)?.trim() ?? '';
-    final password = body['password'] as String? ?? '';
-    if (email.isEmpty || password.isEmpty) {
-      return ApiResponse.error(
-        400,
-        code: 'VALIDATION_ERROR',
-        message: 'Email and password are required.',
+    final idToken = body['idToken'] as String?;
+    final accessToken = body['accessToken'] as String?;
+
+    final GoogleUserInfo info;
+    try {
+      info = await _googleAuthService.verifyToken(
+        idToken: idToken,
+        accessToken: accessToken,
       );
+    } on GoogleAuthException catch (e) {
+      return ApiResponse.error(e.statusCode, code: e.code, message: e.message);
     }
 
-    final user = await repository.findUserByEmail(email);
-    if (user == null) {
-      return ApiResponse.error(
-        401,
-        code: 'UNAUTHORIZED',
-        message: 'Invalid email or password.',
-      );
-    }
-
-    final storedHash = user['passwordHash'] as String? ?? '';
-    if (!TokenService.verifyPassword(password, storedHash)) {
-      return ApiResponse.error(
-        401,
-        code: 'UNAUTHORIZED',
-        message: 'Invalid email or password.',
-      );
-    }
+    final user = await repository.upsertGoogleUser(
+      email: info.email,
+      name: info.name,
+      avatarUrl: info.pictureUrl,
+      googleSub: info.sub,
+    );
 
     final userId = user['_id'] as String;
     final role = user['role'] as String;
     final cohortId = user['cohortId'] as String?;
-    final accessToken = tokenService.signToken(
+    final jwt = tokenService.signToken(
       userId: userId,
       email: user['email'] as String,
       role: role,
@@ -407,7 +419,7 @@ class ToeflApiRouter {
     );
 
     return ApiResponse.ok(<String, dynamic>{
-      'accessToken': accessToken,
+      'accessToken': jwt,
       'expiresInSec': TokenService.defaultTtlSeconds,
       'user': <String, dynamic>{
         'id': userId,
@@ -415,8 +427,17 @@ class ToeflApiRouter {
         'email': user['email'],
         'role': role,
         'cohortId': cohortId,
+        'avatarUrl': user['avatarUrl'],
       },
     });
+  }
+
+  Future<Response> _loginHandler(Request request) async {
+    return ApiResponse.error(
+      410,
+      code: 'AUTH_DEPRECATED',
+      message: 'Email/password login is disabled. Please sign in with Google.',
+    );
   }
 
   Future<Response> _updatePrivacyHandler(Request request) async {
@@ -483,6 +504,7 @@ class ToeflApiRouter {
       'name': user['name'],
       'email': user['email'],
       'role': user['role'],
+      'avatarUrl': user['avatarUrl'],
       'cohort': cohort == null
           ? null
           : <String, dynamic>{
@@ -1126,6 +1148,57 @@ class ToeflApiRouter {
       await file.readAsBytes(),
       headers: <String, String>{'content-type': contentType},
     );
+  }
+
+  Future<Response> _adminInviteUserHandler(Request request) async {
+    final body = await _readJsonBody(request);
+    if (body == null) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Request body must be a valid JSON object.',
+      );
+    }
+    final email = (body['email'] as String?)?.trim() ?? '';
+    final role = (body['role'] as String?)?.trim() ?? UserRoles.student;
+    final name = body['name'] as String?;
+
+    try {
+      final invited = await repository.inviteUser(
+        email: email,
+        role: role,
+        name: name,
+      );
+      return ApiResponse.created(invited);
+    } on RegistrationException catch (e) {
+      return ApiResponse.error(e.statusCode, code: e.code, message: e.message);
+    }
+  }
+
+  Future<Response> _adminUpdateUserRoleHandler(Request request) async {
+    final id = request.params['id'] ?? '';
+    final body = await _readJsonBody(request);
+    if (body == null) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Request body must be a valid JSON object.',
+      );
+    }
+    final role = (body['role'] as String?)?.trim() ?? '';
+    try {
+      final updated = await repository.updateUserRole(id, role);
+      if (updated == null) {
+        return ApiResponse.error(
+          404,
+          code: 'NOT_FOUND',
+          message: 'User not found.',
+        );
+      }
+      return ApiResponse.ok(updated);
+    } on RegistrationException catch (e) {
+      return ApiResponse.error(e.statusCode, code: e.code, message: e.message);
+    }
   }
 
   Future<Response> _adminListUsersHandler(Request request) async {

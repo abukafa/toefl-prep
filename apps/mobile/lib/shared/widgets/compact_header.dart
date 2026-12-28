@@ -2,17 +2,19 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_tokens.dart';
 
-/// Header ringkas dengan sapaan singkat, 1 baris subtitle, dan optional trailing pill.
+/// Header ringkas dengan sapaan singkat, 1 baris subtitle, serta optional leading & trailing.
 class CompactHeader extends StatelessWidget {
   const CompactHeader({
     super.key,
     required this.title,
     this.subtitle,
+    this.leading,
     this.trailing,
   });
 
   final String title;
   final String? subtitle;
+  final Widget? leading;
   final Widget? trailing;
 
   @override
@@ -22,6 +24,10 @@ class CompactHeader extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
+        if (leading != null) ...[
+          leading!,
+          const SizedBox(width: AppSpacing.md),
+        ],
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

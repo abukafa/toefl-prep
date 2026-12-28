@@ -2,7 +2,10 @@ import 'dart:convert';
 
 import 'package:api/app.dart';
 import 'package:api/repositories/toefl_repository.dart';
+import 'package:api/services/google_auth_service.dart';
 import 'package:api/utils/token_service.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
@@ -10,12 +13,57 @@ void main() {
   late InMemoryToeflRepository repo;
   late TokenService tokenService;
   late Handler app;
+  late Map<String, Map<String, dynamic>> mockGoogleProfiles;
+  late bool adminBootstrapped;
 
   setUp(() async {
     repo = InMemoryToeflRepository();
     await repo.init();
     tokenService = TokenService(secret: 'test-secret-key');
-    app = buildToeflApp(repository: repo, tokenService: tokenService);
+    mockGoogleProfiles = <String, Map<String, dynamic>>{};
+    adminBootstrapped = false;
+
+    final mockHttp = MockClient((http.Request request) async {
+      if (request.url.host == 'oauth2.googleapis.com' &&
+          request.url.path == '/tokeninfo') {
+        final token = request.url.queryParameters['id_token'] ?? '';
+        final profile = mockGoogleProfiles['id:$token'];
+        if (profile == null) {
+          return http.Response(
+            jsonEncode(<String, dynamic>{'error_description': 'Invalid Value'}),
+            400,
+          );
+        }
+        return http.Response(jsonEncode(profile), 200);
+      }
+
+      if (request.url.host == 'www.googleapis.com' &&
+          request.url.path == '/oauth2/v3/userinfo') {
+        final auth = request.headers['authorization'] ?? '';
+        final token = auth.startsWith('Bearer ') ? auth.substring(7) : '';
+        final profile = mockGoogleProfiles['access:$token'];
+        if (profile == null) {
+          return http.Response(
+            jsonEncode(<String, dynamic>{'error': 'invalid_token'}),
+            401,
+          );
+        }
+        return http.Response(jsonEncode(profile), 200);
+      }
+
+      return http.Response('Not found', 404);
+    });
+
+    final googleAuthService = GoogleAuthService(
+      config: const GoogleAuthConfig(clientId: 'test-google-client-id'),
+      httpClient: mockHttp,
+    );
+
+    app = buildToeflApp(
+      repository: repo,
+      tokenService: tokenService,
+      googleAuthService: googleAuthService,
+    );
   });
 
   Future<Map<String, dynamic>> sendJson(
@@ -43,19 +91,119 @@ void main() {
     };
   }
 
-  Future<String> loginAs(String email, String password) async {
+  Future<Map<String, dynamic>> googleSignIn({
+    required String email,
+    String name = 'Google User',
+    String? picture = 'https://example.com/avatar.png',
+    String? sub,
+    bool useAccessToken = false,
+  }) async {
+    final tokenKey = 'tok-${email.toLowerCase()}';
+    final profile = <String, dynamic>{
+      'sub': sub ?? 'sub-${email.toLowerCase()}',
+      'email': email,
+      'name': name,
+      if (picture != null) 'picture': picture,
+      'aud': 'test-google-client-id',
+      'email_verified': useAccessToken ? true : 'true',
+    };
+    if (useAccessToken) {
+      mockGoogleProfiles['access:$tokenKey'] = profile;
+    } else {
+      mockGoogleProfiles['id:$tokenKey'] = profile;
+    }
+
     final res = await sendJson(
       'POST',
-      '/api/v1/auth/login',
-      body: <String, dynamic>{'email': email, 'password': password},
+      '/api/v1/auth/google',
+      body: useAccessToken
+          ? <String, dynamic>{'accessToken': tokenKey}
+          : <String, dynamic>{'idToken': tokenKey},
+    );
+    return res;
+  }
+
+  Future<String> bootstrapAdmin() async {
+    final res = await googleSignIn(
+      email: 'admin@poltekkes-tsm.ac.id',
+      name: 'Admin UPT Bahasa',
+      picture: 'https://example.com/admin.png',
+    );
+    expect(res['statusCode'], 200);
+    adminBootstrapped = true;
+    final data = res['body']['data'] as Map<String, dynamic>;
+    return data['accessToken'] as String;
+  }
+
+  Future<String> loginAsStudent([
+    String email = 'emma.student@poltekkes-tsm.ac.id',
+    String name = 'Emma',
+  ]) async {
+    if (!adminBootstrapped) {
+      await bootstrapAdmin();
+    }
+    final res = await googleSignIn(
+      email: email,
+      name: name,
+      picture: 'https://example.com/emma.png',
     );
     expect(res['statusCode'], 200);
     final data = res['body']['data'] as Map<String, dynamic>;
     return data['accessToken'] as String;
   }
 
+  Future<String> loginAsLecturer([
+    String email = 'hendra.lecturer@poltekkes-tsm.ac.id',
+    String name = 'Dr. Hendra Wijaya',
+  ]) async {
+    final adminToken = await bootstrapAdmin();
+    final inviteRes = await sendJson(
+      'POST',
+      '/api/v1/admin/users/invite',
+      token: adminToken,
+      body: <String, dynamic>{
+        'email': email,
+        'role': 'lecturer',
+        'name': name,
+      },
+    );
+    expect(inviteRes['statusCode'], 201);
+    final res = await googleSignIn(email: email, name: name);
+    expect(res['statusCode'], 200);
+    final data = res['body']['data'] as Map<String, dynamic>;
+    return data['accessToken'] as String;
+  }
+
   group('Auth & Profile', () {
-    test('POST /api/v1/auth/login succeeds for valid seed student', () async {
+    test(
+        'First Google user becomes admin with avatarUrl, second becomes student',
+        () async {
+      final firstRes = await googleSignIn(
+        email: 'first.admin@poltekkes-tsm.ac.id',
+        name: 'First Admin',
+        picture: 'https://example.com/first-admin.png',
+      );
+      expect(firstRes['statusCode'], 200);
+      final firstData = firstRes['body']['data'] as Map<String, dynamic>;
+      expect(firstData['accessToken'], isNotEmpty);
+      final firstUser = firstData['user'] as Map<String, dynamic>;
+      expect(firstUser['role'], 'admin');
+      expect(firstUser['avatarUrl'], 'https://example.com/first-admin.png');
+
+      final secondRes = await googleSignIn(
+        email: 'second.student@poltekkes-tsm.ac.id',
+        name: 'Second Student',
+        picture: 'https://example.com/second.png',
+        useAccessToken: true,
+      );
+      expect(secondRes['statusCode'], 200);
+      final secondData = secondRes['body']['data'] as Map<String, dynamic>;
+      final secondUser = secondData['user'] as Map<String, dynamic>;
+      expect(secondUser['role'], 'student');
+      expect(secondUser['avatarUrl'], 'https://example.com/second.png');
+    });
+
+    test('POST /api/v1/auth/login returns 410 AUTH_DEPRECATED', () async {
       final res = await sendJson(
         'POST',
         '/api/v1/auth/login',
@@ -64,42 +212,28 @@ void main() {
           'password': 'ToeflDemo2026!',
         },
       );
-      expect(res['statusCode'], 200);
-      final body = res['body'] as Map<String, dynamic>;
-      expect(body['error'], isNull);
-      final data = body['data'] as Map<String, dynamic>;
-      expect(data['accessToken'], isNotEmpty);
-      expect((data['user'] as Map<String, dynamic>)['role'], 'student');
-    });
-
-    test('POST /api/v1/auth/login rejects invalid password with 401', () async {
-      final res = await sendJson(
-        'POST',
-        '/api/v1/auth/login',
-        body: <String, dynamic>{
-          'email': 'emma.student@poltekkes-tsm.ac.id',
-          'password': 'wrong-password',
-        },
+      expect(res['statusCode'], 410);
+      expect(
+        (res['body']['error'] as Map<String, dynamic>)['code'],
+        'AUTH_DEPRECATED',
       );
-      expect(res['statusCode'], 401);
-      expect((res['body']['error'] as Map<String, dynamic>)['code'], 'UNAUTHORIZED');
     });
 
-    test('GET /api/v1/me returns profile, cohort, and aiCredits', () async {
-      final token =
-          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+    test('GET /api/v1/me returns profile, avatarUrl, cohort, and aiCredits',
+        () async {
+      final token = await loginAsStudent();
       final res = await sendJson('GET', '/api/v1/me', token: token);
       expect(res['statusCode'], 200);
       final data = res['body']['data'] as Map<String, dynamic>;
       expect(data['email'], 'emma.student@poltekkes-tsm.ac.id');
+      expect(data['avatarUrl'], 'https://example.com/emma.png');
       expect((data['aiCredits'] as Map<String, dynamic>)['limit'], greaterThan(0));
     });
   });
 
   group('Drills & Attempts', () {
     test('GET /api/v1/drills and /drills/:id hide correctAnswer', () async {
-      final token =
-          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final token = await loginAsStudent();
 
       final listRes = await sendJson('GET', '/api/v1/drills', token: token);
       expect(listRes['statusCode'], 200);
@@ -120,8 +254,7 @@ void main() {
     });
 
     test('POST /api/v1/attempts grades objective question', () async {
-      final token =
-          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final token = await loginAsStudent();
       final res = await sendJson(
         'POST',
         '/api/v1/attempts',
@@ -142,8 +275,7 @@ void main() {
 
   group('RBAC & Admin Question Bank', () {
     test('Student is rejected with 403 on /api/v1/admin/questions', () async {
-      final studentToken =
-          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final studentToken = await loginAsStudent();
       final res = await sendJson(
         'GET',
         '/api/v1/admin/questions',
@@ -155,8 +287,7 @@ void main() {
 
     test('Admin can create, update, and soft-delete (archive) a question',
         () async {
-      final adminToken =
-          await loginAs('admin@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final adminToken = await bootstrapAdmin();
 
       // Create
       final createRes = await sendJson(
@@ -206,8 +337,7 @@ void main() {
     });
 
     test('Student is rejected with 403 on /api/v1/admin/drills', () async {
-      final studentToken =
-          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final studentToken = await loginAsStudent();
       final res = await sendJson(
         'GET',
         '/api/v1/admin/drills',
@@ -220,10 +350,8 @@ void main() {
     test(
         'Admin can create, list, update, and archive a drill pack with questionIds',
         () async {
-      final adminToken =
-          await loginAs('admin@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
-      final studentToken =
-          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final adminToken = await bootstrapAdmin();
+      final studentToken = await loginAsStudent();
 
       // Create draft drill pack with questionIds
       final createRes = await sendJson(
@@ -327,8 +455,8 @@ void main() {
     });
 
     test('Lecturer can export cohort CSV', () async {
-      final lecturerToken =
-          await loginAs('hendra.lecturer@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      await loginAsStudent();
+      final lecturerToken = await loginAsLecturer();
       final req = Request(
         'GET',
         Uri.parse(
@@ -350,10 +478,9 @@ void main() {
   group('AiCreditGuardMiddleware & Speaking Diagnose', () {
     test('Deducts credit and returns 402 AI_QUOTA_EXCEEDED when exhausted',
         () async {
-      final studentToken =
-          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final studentToken = await loginAsStudent();
 
-      // Emma starts with used=7, limit=25 in seed_mvp.json -> 18 remaining.
+      // New user starts with used=0, limit=25 -> 25 remaining.
       final firstCall = await sendJson(
         'POST',
         '/api/v1/speak/diagnose',
@@ -368,10 +495,10 @@ void main() {
       final firstData = firstCall['body']['data'] as Map<String, dynamic>;
       expect(firstData['bandScore'], inInclusiveRange(1.0, 6.0));
       expect(firstData['transcript'], isNotEmpty);
-      expect(firstData['remainingCredits'], 17);
+      expect(firstData['remainingCredits'], 24);
 
-      // Consume remaining 17 credits.
-      for (var i = 0; i < 17; i++) {
+      // Consume remaining 24 credits.
+      for (var i = 0; i < 24; i++) {
         final okCall = await sendJson(
           'POST',
           '/api/v1/speak/diagnose',
@@ -407,8 +534,7 @@ void main() {
   group('Lab Sync & Cohort Analytics', () {
     test('POST /api/v1/lab-sync/handoff creates 6-digit code and claims it',
         () async {
-      final token =
-          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final token = await loginAsStudent();
 
       final createRes = await sendJson(
         'POST',
@@ -437,8 +563,7 @@ void main() {
     });
 
     test('GET /api/v1/cohort/analytics returns cohort metrics', () async {
-      final token =
-          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final token = await loginAsStudent();
       final res =
           await sendJson('GET', '/api/v1/cohort/analytics', token: token);
       expect(res['statusCode'], 200);
@@ -452,8 +577,7 @@ void main() {
 
     test('POST /api/v1/media/presign, PUT upload, and GET file work end-to-end',
         () async {
-      final token =
-          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final token = await loginAsStudent();
       final presignRes = await sendJson(
         'POST',
         '/api/v1/media/presign',
@@ -488,8 +612,7 @@ void main() {
     });
 
     test('PATCH /api/v1/me/privacy updates user privacyConsent', () async {
-      final token =
-          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final token = await loginAsStudent();
       final patchRes = await sendJson(
         'PATCH',
         '/api/v1/me/privacy',
@@ -580,10 +703,8 @@ void main() {
     test(
         'POST /api/v1/attempts evaluates write_an_email free-text and updates band',
         () async {
-      final adminToken =
-          await loginAs('admin@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
-      final studentToken =
-          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final adminToken = await bootstrapAdmin();
+      final studentToken = await loginAsStudent();
 
       final meBefore = await sendJson('GET', '/api/v1/me', token: studentToken);
       final bandBefore =
@@ -663,8 +784,17 @@ void main() {
 
     test('Admin Master Data CRUD (users, cohorts, drills, band-config) + RBAC',
         () async {
-      final studentToken =
-          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final adminRes = await googleSignIn(
+        email: 'admin@poltekkes-tsm.ac.id',
+        name: 'Admin UPT Bahasa',
+      );
+      expect(adminRes['statusCode'], 200);
+      adminBootstrapped = true;
+      final adminData = adminRes['body']['data'] as Map<String, dynamic>;
+      final adminToken = adminData['accessToken'] as String;
+      final adminId = (adminData['user'] as Map<String, dynamic>)['id'] as String;
+
+      final studentToken = await loginAsStudent();
       final forbiddenUsers = await sendJson(
         'GET',
         '/api/v1/admin/users',
@@ -672,8 +802,65 @@ void main() {
       );
       expect(forbiddenUsers['statusCode'], 403);
 
-      final adminToken =
-          await loginAs('admin@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final forbiddenInvite = await sendJson(
+        'POST',
+        '/api/v1/admin/users/invite',
+        token: studentToken,
+        body: <String, dynamic>{
+          'email': 'nope@poltekkes-tsm.ac.id',
+          'role': 'lecturer',
+        },
+      );
+      expect(forbiddenInvite['statusCode'], 403);
+
+      final forbiddenRolePatch = await sendJson(
+        'PATCH',
+        '/api/v1/admin/users/$adminId/role',
+        token: studentToken,
+        body: <String, dynamic>{'role': 'student'},
+      );
+      expect(forbiddenRolePatch['statusCode'], 403);
+
+      // Invite lecturer via /api/v1/admin/users/invite and verify Google sign-in inherits role
+      final inviteRes = await sendJson(
+        'POST',
+        '/api/v1/admin/users/invite',
+        token: adminToken,
+        body: <String, dynamic>{
+          'email': 'invited.lecturer@poltekkes-tsm.ac.id',
+          'role': 'lecturer',
+          'name': 'Invited Lecturer',
+        },
+      );
+      expect(inviteRes['statusCode'], 201);
+      final invitedData = inviteRes['body']['data'] as Map<String, dynamic>;
+      expect(invitedData['authStatus'], 'invited');
+      expect(invitedData['role'], 'lecturer');
+      final invitedId = invitedData['id'] as String;
+
+      final invitedLogin = await googleSignIn(
+        email: 'invited.lecturer@poltekkes-tsm.ac.id',
+        name: 'Invited Lecturer',
+        picture: 'https://example.com/lecturer.png',
+      );
+      expect(invitedLogin['statusCode'], 200);
+      final invitedUser =
+          invitedLogin['body']['data']['user'] as Map<String, dynamic>;
+      expect(invitedUser['role'], 'lecturer');
+      expect(invitedUser['avatarUrl'], 'https://example.com/lecturer.png');
+
+      // Update user role via PATCH /api/v1/admin/users/:id/role
+      final rolePatchRes = await sendJson(
+        'PATCH',
+        '/api/v1/admin/users/$invitedId/role',
+        token: adminToken,
+        body: <String, dynamic>{'role': 'admin'},
+      );
+      expect(rolePatchRes['statusCode'], 200);
+      expect(
+        (rolePatchRes['body']['data'] as Map<String, dynamic>)['role'],
+        'admin',
+      );
 
       final cohortRes = await sendJson(
         'POST',
@@ -708,9 +895,14 @@ void main() {
       final lecturerId =
           (userRes['body']['data'] as Map<String, dynamic>)['id'] as String;
 
-      // Newly created lecturer can log in
+      // Newly created lecturer can log in with Google
+      final lecturerLogin = await googleSignIn(
+        email: 'dosen.baru@poltekkes-tsm.ac.id',
+        name: 'Dosen Baru',
+      );
+      expect(lecturerLogin['statusCode'], 200);
       final lecturerToken =
-          await loginAs('dosen.baru@poltekkes-tsm.ac.id', 'LecturerPass123!');
+          lecturerLogin['body']['data']['accessToken'] as String;
       expect(lecturerToken, isNotEmpty);
 
       // Assign lecturerIds to cohort & archive cohort
@@ -749,7 +941,7 @@ void main() {
 
       final selfDelRes = await sendJson(
         'DELETE',
-        '/api/v1/admin/users/6650a1b2c3d4e5f600000007',
+        '/api/v1/admin/users/$adminId',
         token: adminToken,
       );
       expect(selfDelRes['statusCode'], 400);

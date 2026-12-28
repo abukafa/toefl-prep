@@ -162,24 +162,58 @@ class UserModel {
     required this.id,
     required this.name,
     required this.email,
-    required this.passwordHash,
+    this.passwordHash,
     required this.role,
     required this.cohortId,
     required this.targetBand,
     required this.currentBand,
+    this.avatarUrl,
+    this.googleSub,
+    this.authStatus = 'active',
     required this.aiCredits,
     required this.privacyConsent,
     required this.createdAt,
   });
 
+  factory UserModel.fromDocument(Map<String, dynamic> doc) {
+    final createdAtRaw = doc['createdAt'];
+    final createdAt = createdAtRaw is DateTime
+        ? createdAtRaw.toUtc()
+        : DateTime.parse(createdAtRaw as String).toUtc();
+
+    return UserModel(
+      id: doc['_id'] as ObjectId,
+      name: doc['name'] as String,
+      email: (doc['email'] as String).toLowerCase(),
+      passwordHash: doc['passwordHash'] as String?,
+      role: doc['role'] as String,
+      cohortId: doc['cohortId'] as ObjectId?,
+      targetBand: (doc['targetBand'] as num).toDouble(),
+      currentBand: (doc['currentBand'] as num).toDouble(),
+      avatarUrl: doc['avatarUrl'] as String?,
+      googleSub: doc['googleSub'] as String?,
+      authStatus: (doc['authStatus'] as String?) ?? 'active',
+      aiCredits: AiCreditsModel.fromDocument(
+        doc['aiCredits'] as Map<String, dynamic>,
+      ),
+      privacyConsent: PrivacyConsentModel.fromDocument(
+        doc['privacyConsent'] as Map<String, dynamic>,
+      ),
+      createdAt: createdAt,
+    );
+  }
+
   final ObjectId id;
   final String name;
   final String email;
-  final String passwordHash;
+  final String? passwordHash;
   final String role;
   final ObjectId? cohortId;
   final double targetBand;
   final double currentBand;
+  final String? avatarUrl;
+  final String? googleSub;
+  final String authStatus;
   final AiCreditsModel aiCredits;
   final PrivacyConsentModel privacyConsent;
   final DateTime createdAt;
@@ -193,6 +227,9 @@ class UserModel {
         'cohortId': cohortId,
         'targetBand': targetBand,
         'currentBand': currentBand,
+        'avatarUrl': avatarUrl,
+        'googleSub': googleSub,
+        'authStatus': authStatus,
         'aiCredits': aiCredits.toDocument(),
         'privacyConsent': privacyConsent.toDocument(),
         'createdAt': createdAt.toUtc(),
@@ -205,6 +242,19 @@ class AiCreditsModel {
     required this.limit,
     required this.resetAt,
   });
+
+  factory AiCreditsModel.fromDocument(Map<String, dynamic> doc) {
+    final resetAtRaw = doc['resetAt'];
+    final resetAt = resetAtRaw is DateTime
+        ? resetAtRaw.toUtc()
+        : DateTime.parse(resetAtRaw as String).toUtc();
+
+    return AiCreditsModel(
+      used: doc['used'] as int,
+      limit: doc['limit'] as int,
+      resetAt: resetAt,
+    );
+  }
 
   final int used;
   final int limit;
@@ -223,6 +273,19 @@ class PrivacyConsentModel {
     required this.campusAnalytics,
     required this.updatedAt,
   });
+
+  factory PrivacyConsentModel.fromDocument(Map<String, dynamic> doc) {
+    final updatedAtRaw = doc['updatedAt'];
+    final updatedAt = updatedAtRaw is DateTime
+        ? updatedAtRaw.toUtc()
+        : DateTime.parse(updatedAtRaw as String).toUtc();
+
+    return PrivacyConsentModel(
+      voiceRetention: doc['voiceRetention'] as bool,
+      campusAnalytics: doc['campusAnalytics'] as bool,
+      updatedAt: updatedAt,
+    );
+  }
 
   final bool voiceRetention;
   final bool campusAnalytics;

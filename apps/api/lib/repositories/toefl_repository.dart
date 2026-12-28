@@ -5,7 +5,6 @@ import 'dart:math';
 import 'package:mongo_dart/mongo_dart.dart';
 
 import '../db/mongo_schema.dart';
-import '../utils/token_service.dart';
 
 /// Typed error thrown during student self-registration.
 class RegistrationException implements Exception {
@@ -201,6 +200,20 @@ abstract class ToeflRepository {
   });
 
   // Admin Master Data: Users, Cohorts, Drills & Band Config
+  Future<Map<String, dynamic>> upsertGoogleUser({
+    required String email,
+    required String name,
+    String? avatarUrl,
+    required String googleSub,
+  });
+  Future<List<Map<String, dynamic>>> listUsers();
+  Future<Map<String, dynamic>> inviteUser({
+    required String email,
+    required String role,
+    String? name,
+  });
+  Future<Map<String, dynamic>?> updateUserRole(String userId, String role);
+
   Future<PaginatedResult<Map<String, dynamic>>> listAdminUsers({
     String? role,
     String? cohortId,
@@ -315,7 +328,7 @@ class InMemoryToeflRepository implements ToeflRepository {
     final normalized = email.trim().toLowerCase();
     for (final u in _users) {
       if ((u['email'] as String?)?.toLowerCase() == normalized) {
-        return _cloneMap(u);
+        return _normalizeInMemoryUser(u);
       }
     }
     return null;
@@ -324,9 +337,16 @@ class InMemoryToeflRepository implements ToeflRepository {
   @override
   Future<Map<String, dynamic>?> findUserById(String id) async {
     for (final u in _users) {
-      if (u['_id'] == id) return _cloneMap(u);
+      if (u['_id'] == id) return _normalizeInMemoryUser(u);
     }
     return null;
+  }
+
+  Map<String, dynamic> _normalizeInMemoryUser(Map<String, dynamic> u) {
+    final copy = _cloneMap(u);
+    copy.putIfAbsent('avatarUrl', () => null);
+    copy['authStatus'] = copy['authStatus'] ?? 'active';
+    return copy;
   }
 
   @override
@@ -1102,6 +1122,163 @@ class InMemoryToeflRepository implements ToeflRepository {
   Map<String, dynamic> _bandConfig = _defaultBandConfig();
 
   @override
+  Future<Map<String, dynamic>> upsertGoogleUser({
+    required String email,
+    required String name,
+    String? avatarUrl,
+    required String googleSub,
+  }) async {
+    final normalized = email.trim().toLowerCase();
+    final now = DateTime.now().toUtc().toIso8601String();
+    final cleanName = name.trim();
+
+    for (final u in _users) {
+      if ((u['email'] as String?)?.toLowerCase() == normalized) {
+        if (cleanName.isNotEmpty) {
+          u['name'] = cleanName;
+        }
+        if (avatarUrl != null) {
+          u['avatarUrl'] = avatarUrl;
+        }
+        u['googleSub'] = googleSub;
+        u['authStatus'] = 'active';
+        u['updatedAt'] = now;
+        return _normalizeInMemoryUser(u);
+      }
+    }
+
+    final role = _users.isEmpty ? UserRoles.admin : UserRoles.student;
+    final defaultCohortId =
+        _cohorts.isNotEmpty ? _cohorts.first['_id'] as String? : null;
+    final doc = <String, dynamic>{
+      '_id': ObjectId().oid,
+      'name': cleanName.isNotEmpty ? cleanName : normalized.split('@').first,
+      'email': normalized,
+      'avatarUrl': avatarUrl,
+      'googleSub': googleSub,
+      'role': role,
+      'cohortId': defaultCohortId,
+      'targetBand': 5.5,
+      'currentBand': 4.0,
+      'aiCredits': <String, dynamic>{
+        'used': 0,
+        'limit': 25,
+        'resetAt':
+            DateTime.now().toUtc().add(const Duration(days: 30)).toIso8601String(),
+      },
+      'privacyConsent': <String, dynamic>{
+        'voiceRetention': true,
+        'campusAnalytics': true,
+        'updatedAt': now,
+      },
+      'authStatus': 'active',
+      'createdAt': now,
+      'updatedAt': now,
+    };
+    _users.add(doc);
+    return _normalizeInMemoryUser(doc);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> listUsers() async {
+    return _users.map(_formatAdminUser).toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>> inviteUser({
+    required String email,
+    required String role,
+    String? name,
+  }) async {
+    if (!const <String>[
+      UserRoles.student,
+      UserRoles.lecturer,
+      UserRoles.admin,
+    ].contains(role)) {
+      throw const RegistrationException(
+        statusCode: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid role. Must be student, lecturer, or admin.',
+      );
+    }
+    final normalized = email.trim().toLowerCase();
+    if (!normalized.contains('@')) {
+      throw const RegistrationException(
+        statusCode: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'Valid email is required.',
+      );
+    }
+
+    final now = DateTime.now().toUtc().toIso8601String();
+    final cleanName = name?.trim() ?? '';
+
+    for (final u in _users) {
+      if ((u['email'] as String?)?.toLowerCase() == normalized) {
+        u['role'] = role;
+        if (cleanName.isNotEmpty) {
+          u['name'] = cleanName;
+        }
+        u['updatedAt'] = now;
+        return _formatAdminUser(u);
+      }
+    }
+
+    final defaultCohortId =
+        _cohorts.isNotEmpty ? _cohorts.first['_id'] as String? : null;
+    final doc = <String, dynamic>{
+      '_id': ObjectId().oid,
+      'name': cleanName.isNotEmpty ? cleanName : normalized.split('@').first,
+      'email': normalized,
+      'avatarUrl': null,
+      'role': role,
+      'cohortId': defaultCohortId,
+      'targetBand': 5.5,
+      'currentBand': 4.0,
+      'aiCredits': <String, dynamic>{
+        'used': 0,
+        'limit': 25,
+        'resetAt':
+            DateTime.now().toUtc().add(const Duration(days: 30)).toIso8601String(),
+      },
+      'privacyConsent': <String, dynamic>{
+        'voiceRetention': true,
+        'campusAnalytics': true,
+        'updatedAt': now,
+      },
+      'authStatus': 'invited',
+      'createdAt': now,
+      'updatedAt': now,
+    };
+    _users.add(doc);
+    return _formatAdminUser(doc);
+  }
+
+  @override
+  Future<Map<String, dynamic>?> updateUserRole(String userId, String role) async {
+    if (!const <String>[
+      UserRoles.student,
+      UserRoles.lecturer,
+      UserRoles.admin,
+    ].contains(role)) {
+      throw const RegistrationException(
+        statusCode: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid role. Must be student, lecturer, or admin.',
+      );
+    }
+    final now = DateTime.now().toUtc().toIso8601String();
+    for (final u in _users) {
+      if (u['_id'] == userId) {
+        u['role'] = role;
+        u['updatedAt'] = now;
+        return _formatAdminUser(u);
+      }
+    }
+    return null;
+  }
+
+  @override
   Future<PaginatedResult<Map<String, dynamic>>> listAdminUsers({
     String? role,
     String? cohortId,
@@ -1306,6 +1483,8 @@ class InMemoryToeflRepository implements ToeflRepository {
       'email': u['email'],
       'role': u['role'],
       'cohortId': u['cohortId'],
+      'avatarUrl': u['avatarUrl'],
+      'authStatus': u['authStatus'] ?? 'active',
       'targetBand': (u['targetBand'] as num?)?.toDouble() ?? 5.5,
       'currentBand': (u['currentBand'] as num?)?.toDouble() ?? 0.0,
       'aiCreditsUsed': (credits['used'] as num?)?.toInt() ?? 0,
@@ -1374,65 +1553,7 @@ class InMemoryToeflRepository implements ToeflRepository {
           'createdAt': '2026-08-15T00:00:00Z',
         },
       ],
-      'users': <Map<String, dynamic>>[
-        <String, dynamic>{
-          '_id': '6650a1b2c3d4e5f600000001',
-          'name': 'Emma',
-          'email': 'emma.student@poltekkes-tsm.ac.id',
-          'passwordHash': TokenService.demoSeedPlaceholderHash,
-          'role': 'student',
-          'cohortId': cohortId,
-          'targetBand': 5.5,
-          'currentBand': 4.2,
-          'aiCredits': <String, dynamic>{
-            'used': 7,
-            'limit': 25,
-            'resetAt': '2027-01-01T00:00:00Z',
-          },
-          'privacyConsent': <String, dynamic>{
-            'voiceRetention': true,
-            'campusAnalytics': true,
-          },
-        },
-        <String, dynamic>{
-          '_id': '6650a1b2c3d4e5f600000006',
-          'name': 'Dr. Hendra Wijaya',
-          'email': 'hendra.lecturer@poltekkes-tsm.ac.id',
-          'passwordHash': TokenService.demoSeedPlaceholderHash,
-          'role': 'lecturer',
-          'cohortId': cohortId,
-          'targetBand': 6.0,
-          'currentBand': 6.0,
-          'aiCredits': <String, dynamic>{
-            'used': 0,
-            'limit': 100,
-            'resetAt': '2027-01-01T00:00:00Z',
-          },
-          'privacyConsent': <String, dynamic>{
-            'voiceRetention': true,
-            'campusAnalytics': true,
-          },
-        },
-        <String, dynamic>{
-          '_id': '6650a1b2c3d4e5f600000007',
-          'name': 'Admin UPT Bahasa',
-          'email': 'admin@poltekkes-tsm.ac.id',
-          'passwordHash': TokenService.demoSeedPlaceholderHash,
-          'role': 'admin',
-          'cohortId': null,
-          'targetBand': 6.0,
-          'currentBand': 6.0,
-          'aiCredits': <String, dynamic>{
-            'used': 0,
-            'limit': 100,
-            'resetAt': '2027-01-01T00:00:00Z',
-          },
-          'privacyConsent': <String, dynamic>{
-            'voiceRetention': true,
-            'campusAnalytics': true,
-          },
-        },
-      ],
+      'users': <Map<String, dynamic>>[],
       'media_assets': <Map<String, dynamic>>[],
       'questions': <Map<String, dynamic>>[
         <String, dynamic>{
@@ -1539,12 +1660,19 @@ class MongoToeflRepository implements ToeflRepository {
     return out;
   }
 
+  Map<String, dynamic> _normalizeUserDoc(Map<String, dynamic> raw) {
+    final norm = _normalizeDoc(raw);
+    norm.putIfAbsent('avatarUrl', () => null);
+    norm['authStatus'] = norm['authStatus'] ?? 'active';
+    return norm;
+  }
+
   @override
   Future<Map<String, dynamic>?> findUserByEmail(String email) async {
     final doc = await _db
         .collection(MongoCollections.users)
         .findOne(where.eq('email', email.trim().toLowerCase()));
-    return doc == null ? null : _normalizeDoc(doc);
+    return doc == null ? null : _normalizeUserDoc(doc);
   }
 
   @override
@@ -1554,7 +1682,7 @@ class MongoToeflRepository implements ToeflRepository {
     final doc = await _db
         .collection(MongoCollections.users)
         .findOne(where.id(oid));
-    return doc == null ? null : _normalizeDoc(doc);
+    return doc == null ? null : _normalizeUserDoc(doc);
   }
 
   @override
@@ -2398,6 +2526,185 @@ class MongoToeflRepository implements ToeflRepository {
     }).toList();
   }
 
+  Future<ObjectId?> _findDefaultCohortOid() async {
+    final active = await _db
+        .collection(MongoCollections.cohorts)
+        .findOne(where.eq('status', ContentStatus.active));
+    final cohort =
+        active ?? await _db.collection(MongoCollections.cohorts).findOne();
+    final rawId = cohort?['_id'];
+    if (rawId is ObjectId) return rawId;
+    if (rawId is String) return _tryOid(rawId);
+    return null;
+  }
+
+  @override
+  Future<Map<String, dynamic>> upsertGoogleUser({
+    required String email,
+    required String name,
+    String? avatarUrl,
+    required String googleSub,
+  }) async {
+    final normalized = email.trim().toLowerCase();
+    final now = DateTime.now().toUtc();
+    final cleanName = name.trim();
+    final col = _db.collection(MongoCollections.users);
+
+    final existing = await col.findOne(where.eq('email', normalized));
+    if (existing != null) {
+      final setMap = <String, dynamic>{
+        if (cleanName.isNotEmpty) 'name': cleanName,
+        if (avatarUrl != null) 'avatarUrl': avatarUrl,
+        'googleSub': googleSub,
+        'authStatus': 'active',
+        'updatedAt': now,
+      };
+      final updated = await col.findAndModify(
+        query: <String, dynamic>{'_id': existing['_id']},
+        update: <String, dynamic>{r'$set': setMap},
+        returnNew: true,
+      );
+      return _normalizeUserDoc(updated ?? existing);
+    }
+
+    final count = await col.count();
+    final role = count == 0 ? UserRoles.admin : UserRoles.student;
+    final defaultCohortOid = await _findDefaultCohortOid();
+    final doc = <String, dynamic>{
+      '_id': ObjectId(),
+      'name': cleanName.isNotEmpty ? cleanName : normalized.split('@').first,
+      'email': normalized,
+      'avatarUrl': avatarUrl,
+      'googleSub': googleSub,
+      'role': role,
+      'cohortId': defaultCohortOid,
+      'targetBand': 5.5,
+      'currentBand': 4.0,
+      'aiCredits': <String, dynamic>{
+        'used': 0,
+        'limit': 25,
+        'resetAt': now.add(const Duration(days: 30)),
+      },
+      'privacyConsent': <String, dynamic>{
+        'voiceRetention': true,
+        'campusAnalytics': true,
+        'updatedAt': now,
+      },
+      'authStatus': 'active',
+      'createdAt': now,
+      'updatedAt': now,
+    };
+    await col.insertOne(doc);
+    return _normalizeUserDoc(doc);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> listUsers() async {
+    final docs = await _db.collection(MongoCollections.users).find().toList();
+    return docs.map((d) => _formatAdminUser(_normalizeDoc(d))).toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>> inviteUser({
+    required String email,
+    required String role,
+    String? name,
+  }) async {
+    if (!const <String>[
+      UserRoles.student,
+      UserRoles.lecturer,
+      UserRoles.admin,
+    ].contains(role)) {
+      throw const RegistrationException(
+        statusCode: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid role. Must be student, lecturer, or admin.',
+      );
+    }
+    final normalized = email.trim().toLowerCase();
+    if (!normalized.contains('@')) {
+      throw const RegistrationException(
+        statusCode: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'Valid email is required.',
+      );
+    }
+
+    final now = DateTime.now().toUtc();
+    final cleanName = name?.trim() ?? '';
+    final col = _db.collection(MongoCollections.users);
+
+    final existing = await col.findOne(where.eq('email', normalized));
+    if (existing != null) {
+      final setMap = <String, dynamic>{
+        'role': role,
+        if (cleanName.isNotEmpty) 'name': cleanName,
+        'updatedAt': now,
+      };
+      final updated = await col.findAndModify(
+        query: <String, dynamic>{'_id': existing['_id']},
+        update: <String, dynamic>{r'$set': setMap},
+        returnNew: true,
+      );
+      return _formatAdminUser(_normalizeDoc(updated ?? existing));
+    }
+
+    final defaultCohortOid = await _findDefaultCohortOid();
+    final doc = <String, dynamic>{
+      '_id': ObjectId(),
+      'name': cleanName.isNotEmpty ? cleanName : normalized.split('@').first,
+      'email': normalized,
+      'avatarUrl': null,
+      'role': role,
+      'cohortId': defaultCohortOid,
+      'targetBand': 5.5,
+      'currentBand': 4.0,
+      'aiCredits': <String, dynamic>{
+        'used': 0,
+        'limit': 25,
+        'resetAt': now.add(const Duration(days: 30)),
+      },
+      'privacyConsent': <String, dynamic>{
+        'voiceRetention': true,
+        'campusAnalytics': true,
+        'updatedAt': now,
+      },
+      'authStatus': 'invited',
+      'createdAt': now,
+      'updatedAt': now,
+    };
+    await col.insertOne(doc);
+    return _formatAdminUser(_normalizeDoc(doc));
+  }
+
+  @override
+  Future<Map<String, dynamic>?> updateUserRole(String userId, String role) async {
+    if (!const <String>[
+      UserRoles.student,
+      UserRoles.lecturer,
+      UserRoles.admin,
+    ].contains(role)) {
+      throw const RegistrationException(
+        statusCode: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid role. Must be student, lecturer, or admin.',
+      );
+    }
+    final oid = _tryOid(userId);
+    if (oid == null) return null;
+    final updated = await _db.collection(MongoCollections.users).findAndModify(
+      query: <String, dynamic>{'_id': oid},
+      update: <String, dynamic>{
+        r'$set': <String, dynamic>{
+          'role': role,
+          'updatedAt': DateTime.now().toUtc(),
+        },
+      },
+      returnNew: true,
+    );
+    return updated == null ? null : _formatAdminUser(_normalizeDoc(updated));
+  }
+
   @override
   Future<PaginatedResult<Map<String, dynamic>>> listAdminUsers({
     String? role,
@@ -2639,6 +2946,8 @@ class MongoToeflRepository implements ToeflRepository {
       'email': u['email'],
       'role': u['role'],
       'cohortId': u['cohortId'],
+      'avatarUrl': u['avatarUrl'],
+      'authStatus': u['authStatus'] ?? 'active',
       'targetBand': (u['targetBand'] as num?)?.toDouble() ?? 5.5,
       'currentBand': (u['currentBand'] as num?)?.toDouble() ?? 0.0,
       'aiCreditsUsed': (credits['used'] as num?)?.toInt() ?? 0,

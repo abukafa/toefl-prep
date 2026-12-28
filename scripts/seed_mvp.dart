@@ -15,9 +15,11 @@ import 'package:mongo_dart/mongo_dart.dart';
 ///   dart --packages=apps/api/.dart_tool/package_config.json scripts/seed_mvp.dart
 ///
 /// Optional flags:
-///   --dry-run   Validate `seed_mvp.json` and BSON mapping without connecting to MongoDB.
+///   --dry-run      Validate `seed_mvp.json` and BSON mapping without connecting to MongoDB.
+///   --reset-users  Delete all documents in the `users` collection before seeding.
 Future<void> main(List<String> args) async {
   final dryRun = args.contains('--dry-run');
+  final resetUsers = args.contains('--reset-users');
   final seedFile = File.fromUri(Platform.script.resolve('seed_mvp.json'));
   if (!seedFile.existsSync()) {
     stderr.writeln('Seed file not found: ${seedFile.path}');
@@ -69,14 +71,23 @@ Future<void> main(List<String> args) async {
   try {
     await ensureIndexes(db);
 
+    if (resetUsers) {
+      await db.collection(MongoCollections.users).deleteMany(where);
+      stdout.writeln(
+        'Reset users: deleted all documents in "${MongoCollections.users}".',
+      );
+    }
+
     await _upsertById(
       db.collection(MongoCollections.cohorts),
       cohorts.map(_toCohortDoc),
     );
-    await _upsertUsersByEmail(
-      db.collection(MongoCollections.users),
-      users.map(_toUserDoc),
-    );
+    if (users.isNotEmpty) {
+      await _upsertUsersByEmail(
+        db.collection(MongoCollections.users),
+        users.map(_toUserDoc),
+      );
+    }
     await _upsertMediaByStorageKey(
       db.collection(MongoCollections.mediaAssets),
       mediaAssets.map(_toMediaAssetDoc),
