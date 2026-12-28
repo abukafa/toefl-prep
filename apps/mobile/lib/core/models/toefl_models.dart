@@ -1,0 +1,401 @@
+/// DTO ringkas aplikasi TOEFL yang selaras dengan docs/api_contract.md.
+class UserProfile {
+  const UserProfile({
+    required this.id,
+    required this.name,
+    required this.email,
+    required this.role,
+    required this.cohortName,
+    required this.institution,
+    required this.targetBand,
+    required this.currentBand,
+    required this.todayMinutes,
+    required this.totalHours,
+    required this.streakDays,
+    required this.aiCreditsUsed,
+    required this.aiCreditsLimit,
+    required this.voiceRetentionConsent,
+    required this.campusAnalyticsConsent,
+  });
+
+  final String id;
+  final String name;
+  final String email;
+  final String role;
+  final String cohortName;
+  final String institution;
+  final double targetBand;
+  final double currentBand;
+  final int todayMinutes;
+  final double totalHours;
+  final int streakDays;
+  final int aiCreditsUsed;
+  final int aiCreditsLimit;
+  final bool voiceRetentionConsent;
+  final bool campusAnalyticsConsent;
+
+  double get bandGap => (targetBand - currentBand).clamp(0.0, 6.0);
+  int get aiCreditsRemaining => (aiCreditsLimit - aiCreditsUsed).clamp(0, aiCreditsLimit);
+
+  UserProfile copyWith({
+    double? currentBand,
+    int? todayMinutes,
+    int? streakDays,
+    int? aiCreditsUsed,
+    bool? voiceRetentionConsent,
+    bool? campusAnalyticsConsent,
+  }) {
+    return UserProfile(
+      id: id,
+      name: name,
+      email: email,
+      role: role,
+      cohortName: cohortName,
+      institution: institution,
+      targetBand: targetBand,
+      currentBand: currentBand ?? this.currentBand,
+      todayMinutes: todayMinutes ?? this.todayMinutes,
+      totalHours: totalHours,
+      streakDays: streakDays ?? this.streakDays,
+      aiCreditsUsed: aiCreditsUsed ?? this.aiCreditsUsed,
+      aiCreditsLimit: aiCreditsLimit,
+      voiceRetentionConsent: voiceRetentionConsent ?? this.voiceRetentionConsent,
+      campusAnalyticsConsent: campusAnalyticsConsent ?? this.campusAnalyticsConsent,
+    );
+  }
+
+  factory UserProfile.fromJson(Map<String, dynamic> json) {
+    final cohort = json['cohort'] as Map<String, dynamic>? ?? const {};
+    final summary = json['studySummary'] as Map<String, dynamic>? ?? const {};
+    final credits = json['aiCredits'] as Map<String, dynamic>? ?? const {};
+    final consent = json['privacyConsent'] as Map<String, dynamic>? ?? const {};
+
+    return UserProfile(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? 'Emma',
+      email: json['email'] as String? ?? '',
+      role: json['role'] as String? ?? 'student',
+      cohortName: cohort['name'] as String? ?? 'Class TOEFL-A (MVP Pilot)',
+      institution: cohort['institution'] as String? ?? 'UPT Bahasa Poltekkes Tasikmalaya',
+      targetBand: (json['targetBand'] as num?)?.toDouble() ?? 5.5,
+      currentBand: (json['currentBand'] as num?)?.toDouble() ?? 4.2,
+      todayMinutes: (summary['todayMinutes'] as num?)?.toInt() ?? 18,
+      totalHours: (summary['totalHours'] as num?)?.toDouble() ?? 14.5,
+      streakDays: (summary['streakDays'] as num?)?.toInt() ?? 7,
+      aiCreditsUsed: (credits['used'] as num?)?.toInt() ?? 7,
+      aiCreditsLimit: (credits['limit'] as num?)?.toInt() ?? 25,
+      voiceRetentionConsent: consent['voiceRetention'] as bool? ?? true,
+      campusAnalyticsConsent: consent['campusAnalytics'] as bool? ?? true,
+    );
+  }
+}
+
+class QuestionOption {
+  const QuestionOption({required this.id, required this.label});
+
+  final String id;
+  final String label;
+
+  factory QuestionOption.fromJson(Map<String, dynamic> json) {
+    return QuestionOption(
+      id: json['id'] as String? ?? '',
+      label: json['label'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {'id': id, 'label': label};
+}
+
+class QuestionItem {
+  const QuestionItem({
+    required this.id,
+    required this.section,
+    required this.subSkill,
+    required this.difficultyBand,
+    required this.prompt,
+    this.passage,
+    required this.options,
+    this.correctAnswer,
+    this.explanation,
+    this.rubricHint,
+  });
+
+  final String id;
+  final String section;
+  final String subSkill;
+  final double difficultyBand;
+  final String prompt;
+  final String? passage;
+  final List<QuestionOption> options;
+  final String? correctAnswer;
+  final String? explanation;
+  final String? rubricHint;
+
+  factory QuestionItem.fromJson(Map<String, dynamic> json) {
+    final rawOptions = json['options'] as List<dynamic>? ?? const [];
+    return QuestionItem(
+      id: json['id'] as String? ?? '',
+      section: json['section'] as String? ?? 'reading',
+      subSkill: json['subSkill'] as String? ?? '',
+      difficultyBand: (json['difficultyBand'] as num?)?.toDouble() ?? 4.5,
+      prompt: json['prompt'] as String? ?? '',
+      passage: json['passage'] as String?,
+      options: rawOptions
+          .map((e) => QuestionOption.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      correctAnswer: json['correctAnswer'] as String?,
+      explanation: json['explanation'] as String?,
+      rubricHint: json['rubricHint'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'section': section,
+    'subSkill': subSkill,
+    'difficultyBand': difficultyBand,
+    'prompt': prompt,
+    'passage': passage,
+    'options': options.map((e) => e.toJson()).toList(),
+    'correctAnswer': correctAnswer,
+    'explanation': explanation,
+    'rubricHint': rubricHint,
+  };
+}
+
+class DrillPack {
+  const DrillPack({
+    required this.id,
+    required this.title,
+    required this.type,
+    required this.section,
+    required this.estimatedMinutes,
+    required this.questionCount,
+    required this.isOfflineReady,
+    this.questions = const [],
+  });
+
+  final String id;
+  final String title;
+  final String type;
+  final String section;
+  final int estimatedMinutes;
+  final int questionCount;
+  final bool isOfflineReady;
+  final List<QuestionItem> questions;
+
+  String get metaLabel => '$estimatedMinutes min • $questionCount Qs';
+
+  DrillPack copyWith({List<QuestionItem>? questions}) {
+    return DrillPack(
+      id: id,
+      title: title,
+      type: type,
+      section: section,
+      estimatedMinutes: estimatedMinutes,
+      questionCount: questionCount,
+      isOfflineReady: isOfflineReady,
+      questions: questions ?? this.questions,
+    );
+  }
+
+  factory DrillPack.fromJson(Map<String, dynamic> json) {
+    final rawQuestions = json['questions'] as List<dynamic>? ?? const [];
+    final parsedQuestions = rawQuestions
+        .map((e) => QuestionItem.fromJson(e as Map<String, dynamic>))
+        .toList();
+
+    return DrillPack(
+      id: json['id'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      type: json['type'] as String? ?? 'micro_drill',
+      section: json['section'] as String? ?? 'reading',
+      estimatedMinutes: (json['estimatedMinutes'] as num?)?.toInt() ?? 5,
+      questionCount: (json['questionCount'] as num?)?.toInt() ?? parsedQuestions.length,
+      isOfflineReady: json['isOfflineReady'] as bool? ?? true,
+      questions: parsedQuestions,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'type': type,
+    'section': section,
+    'estimatedMinutes': estimatedMinutes,
+    'questionCount': questionCount,
+    'isOfflineReady': isOfflineReady,
+    'questions': questions.map((e) => e.toJson()).toList(),
+  };
+}
+
+class AttemptResult {
+  const AttemptResult({
+    required this.attemptId,
+    required this.isCorrect,
+    required this.correctAnswer,
+    required this.explanation,
+    required this.updatedCurrentBand,
+  });
+
+  final String attemptId;
+  final bool isCorrect;
+  final String correctAnswer;
+  final String explanation;
+  final double updatedCurrentBand;
+
+  factory AttemptResult.fromJson(Map<String, dynamic> json) {
+    return AttemptResult(
+      attemptId: json['attemptId'] as String? ?? '',
+      isCorrect: json['isCorrect'] as bool? ?? false,
+      correctAnswer: json['correctAnswer'] as String? ?? '',
+      explanation: json['explanation'] as String? ?? '',
+      updatedCurrentBand: (json['updatedCurrentBand'] as num?)?.toDouble() ?? 4.3,
+    );
+  }
+}
+
+class SpeakingDiagnostic {
+  const SpeakingDiagnostic({
+    required this.attemptId,
+    required this.transcript,
+    required this.bandScore,
+    required this.pronunciation,
+    required this.coherenceBand,
+    required this.lexicalResourceLabel,
+    required this.fillerCount,
+    required this.feedback,
+    required this.creditsUsed,
+    required this.creditsLimit,
+  });
+
+  final String attemptId;
+  final String transcript;
+  final double bandScore;
+  final int pronunciation;
+  final double coherenceBand;
+  final String lexicalResourceLabel;
+  final int fillerCount;
+  final String feedback;
+  final int creditsUsed;
+  final int creditsLimit;
+
+  int get creditsRemaining => (creditsLimit - creditsUsed).clamp(0, creditsLimit);
+
+  factory SpeakingDiagnostic.fromJson(Map<String, dynamic> json) {
+    final eval = json['aiEvaluation'] as Map<String, dynamic>? ?? const {};
+    final credits = json['aiCredits'] as Map<String, dynamic>? ?? const {};
+    final lexicalScore = (eval['lexicalResource'] as num?)?.toInt() ?? 78;
+
+    return SpeakingDiagnostic(
+      attemptId: json['attemptId'] as String? ?? '',
+      transcript: json['transcript'] as String? ?? '',
+      bandScore: (eval['bandScore'] as num?)?.toDouble() ?? 4.5,
+      pronunciation: (eval['pronunciation'] as num?)?.toInt() ?? 85,
+      coherenceBand: (eval['coherenceBand'] as num?)?.toDouble() ?? 5.5,
+      lexicalResourceLabel: lexicalScore >= 75 ? 'High' : 'Moderate',
+      fillerCount: (eval['fillerCount'] as num?)?.toInt() ?? 2,
+      feedback: eval['feedback'] as String? ?? '',
+      creditsUsed: (credits['used'] as num?)?.toInt() ?? 7,
+      creditsLimit: (credits['limit'] as num?)?.toInt() ?? 25,
+    );
+  }
+}
+
+class LabHandoffSession {
+  const LabHandoffSession({
+    required this.code,
+    required this.status,
+    required this.drillId,
+    required this.mode,
+    required this.expiresAt,
+  });
+
+  final String code;
+  final String status;
+  final String drillId;
+  final String mode;
+  final String expiresAt;
+
+  factory LabHandoffSession.fromJson(Map<String, dynamic> json) {
+    return LabHandoffSession(
+      code: json['code'] as String? ?? 'TFL842',
+      status: json['status'] as String? ?? 'active',
+      drillId: json['drillId'] as String? ?? '',
+      mode: json['mode'] as String? ?? 'full_mock',
+      expiresAt: json['expiresAt'] as String? ?? '',
+    );
+  }
+}
+
+class BandTrendPoint {
+  const BandTrendPoint({
+    required this.dayLabel,
+    required this.date,
+    required this.averageBand,
+  });
+
+  final String dayLabel;
+  final String date;
+  final double averageBand;
+
+  factory BandTrendPoint.fromJson(Map<String, dynamic> json, String dayLabel) {
+    return BandTrendPoint(
+      dayLabel: dayLabel,
+      date: json['date'] as String? ?? '',
+      averageBand: (json['averageBand'] as num?)?.toDouble() ?? 4.2,
+    );
+  }
+}
+
+class CohortAnalytics {
+  const CohortAnalytics({
+    required this.cohortId,
+    required this.cohortName,
+    required this.activeStudents,
+    required this.averageBand,
+    required this.targetAchievedPercent,
+    required this.pendingAiReviews,
+    required this.readingBand,
+    required this.listeningBand,
+    required this.speakingBand,
+    required this.writingBand,
+    required this.bandTrend,
+  });
+
+  final String cohortId;
+  final String cohortName;
+  final int activeStudents;
+  final double averageBand;
+  final double targetAchievedPercent;
+  final int pendingAiReviews;
+  final double readingBand;
+  final double listeningBand;
+  final double speakingBand;
+  final double writingBand;
+  final List<BandTrendPoint> bandTrend;
+
+  factory CohortAnalytics.fromJson(Map<String, dynamic> json) {
+    final summary = json['summary'] as Map<String, dynamic>? ?? const {};
+    final skills = json['skillBreakdown'] as Map<String, dynamic>? ?? const {};
+    final rawTrend = json['bandTrend'] as List<dynamic>? ?? const [];
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+    return CohortAnalytics(
+      cohortId: json['cohortId'] as String? ?? '',
+      cohortName: json['cohortName'] as String? ?? 'Class TOEFL-A (MVP Pilot)',
+      activeStudents: (summary['activeStudents'] as num?)?.toInt() ?? 48,
+      averageBand: (summary['averageBand'] as num?)?.toDouble() ?? 4.5,
+      targetAchievedPercent: (summary['targetAchievedPercent'] as num?)?.toDouble() ?? 31.2,
+      pendingAiReviews: (summary['pendingAiReviews'] as num?)?.toInt() ?? 5,
+      readingBand: (skills['reading'] as num?)?.toDouble() ?? 4.9,
+      listeningBand: (skills['listening'] as num?)?.toDouble() ?? 4.4,
+      speakingBand: (skills['speaking'] as num?)?.toDouble() ?? 4.2,
+      writingBand: (skills['writing'] as num?)?.toDouble() ?? 4.5,
+      bandTrend: List.generate(rawTrend.length, (i) {
+        final label = i < days.length ? days[i] : 'D${i + 1}';
+        return BandTrendPoint.fromJson(rawTrend[i] as Map<String, dynamic>, label);
+      }),
+    );
+  }
+}
