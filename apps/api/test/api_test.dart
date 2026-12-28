@@ -205,6 +205,127 @@ void main() {
       expect(persisted?['status'], 'archived');
     });
 
+    test('Student is rejected with 403 on /api/v1/admin/drills', () async {
+      final studentToken =
+          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final res = await sendJson(
+        'GET',
+        '/api/v1/admin/drills',
+        token: studentToken,
+      );
+      expect(res['statusCode'], 403);
+      expect((res['body']['error'] as Map<String, dynamic>)['code'], 'FORBIDDEN');
+    });
+
+    test(
+        'Admin can create, list, update, and archive a drill pack with questionIds',
+        () async {
+      final adminToken =
+          await loginAs('admin@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final studentToken =
+          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+
+      // Create draft drill pack with questionIds
+      final createRes = await sendJson(
+        'POST',
+        '/api/v1/admin/drills',
+        token: adminToken,
+        body: <String, dynamic>{
+          'title': 'Reading Inference Pack',
+          'type': 'micro_drill',
+          'section': 'reading',
+          'estimatedMinutes': 12,
+          'questionIds': <String>[
+            '6650a1b2c3d4e5f600000201',
+            '6650a1b2c3d4e5f600000202',
+          ],
+          'isOfflineReady': true,
+          'status': 'draft',
+        },
+      );
+      expect(createRes['statusCode'], 201);
+      final created = createRes['body']['data'] as Map<String, dynamic>;
+      final drillId = created['id'] as String;
+      expect(created['questionCount'], 2);
+      expect(created['status'], 'draft');
+      expect(
+        created['questionIds'],
+        <String>['6650a1b2c3d4e5f600000201', '6650a1b2c3d4e5f600000202'],
+      );
+
+      // Admin list includes draft drill with questionIds
+      final adminListRes = await sendJson(
+        'GET',
+        '/api/v1/admin/drills?section=reading',
+        token: adminToken,
+      );
+      expect(adminListRes['statusCode'], 200);
+      final adminItems =
+          (adminListRes['body']['data'] as List).cast<Map<String, dynamic>>();
+      expect(adminItems.any((d) => d['id'] == drillId && d['status'] == 'draft'), isTrue);
+
+      // Update drill pack to published with updated title and questionIds
+      final patchRes = await sendJson(
+        'PATCH',
+        '/api/v1/admin/drills/$drillId',
+        token: adminToken,
+        body: <String, dynamic>{
+          'title': 'Reading Inference Pack v2',
+          'status': 'published',
+          'questionIds': <String>['6650a1b2c3d4e5f600000201'],
+        },
+      );
+      expect(patchRes['statusCode'], 200);
+      final patched = patchRes['body']['data'] as Map<String, dynamic>;
+      expect(patched['title'], 'Reading Inference Pack v2');
+      expect(patched['status'], 'published');
+      expect(patched['questionCount'], 1);
+      expect(patched['questionIds'], <String>['6650a1b2c3d4e5f600000201']);
+
+      // Public /api/v1/drills includes questionIds
+      final studentListRes = await sendJson(
+        'GET',
+        '/api/v1/drills?section=reading',
+        token: studentToken,
+      );
+      expect(studentListRes['statusCode'], 200);
+      final studentItems =
+          (studentListRes['body']['data'] as List).cast<Map<String, dynamic>>();
+      final found = studentItems.firstWhere((d) => d['id'] == drillId);
+      expect(found['questionIds'], <String>['6650a1b2c3d4e5f600000201']);
+      expect(found['questionCount'], 1);
+
+      // Soft-delete (archive)
+      final deleteRes = await sendJson(
+        'DELETE',
+        '/api/v1/admin/drills/$drillId',
+        token: adminToken,
+      );
+      expect(deleteRes['statusCode'], 200);
+      final archived = deleteRes['body']['data'] as Map<String, dynamic>;
+      expect(archived['id'], drillId);
+      expect(archived['status'], 'archived');
+
+      // Archived drill is excluded from both /api/v1/drills and /api/v1/admin/drills
+      final afterDeleteStudent = await sendJson(
+        'GET',
+        '/api/v1/drills',
+        token: studentToken,
+      );
+      final afterStudentItems = (afterDeleteStudent['body']['data'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(afterStudentItems.any((d) => d['id'] == drillId), isFalse);
+
+      final afterDeleteAdmin = await sendJson(
+        'GET',
+        '/api/v1/admin/drills',
+        token: adminToken,
+      );
+      final afterAdminItems = (afterDeleteAdmin['body']['data'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(afterAdminItems.any((d) => d['id'] == drillId), isFalse);
+    });
+
     test('Lecturer can export cohort CSV', () async {
       final lecturerToken =
           await loginAs('hendra.lecturer@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
@@ -387,6 +508,277 @@ void main() {
       final consent = (meRes['body']['data'] as Map<String, dynamic>)['privacyConsent']
           as Map<String, dynamic>;
       expect(consent['voiceRetention'], isFalse);
+    });
+
+    test('GET /api/v1/cohorts/public and POST /api/v1/auth/register work',
+        () async {
+      final cohortsRes = await sendJson('GET', '/api/v1/cohorts/public');
+      expect(cohortsRes['statusCode'], 200);
+      final cohorts = cohortsRes['body']['data'] as List<dynamic>;
+      expect(cohorts, isNotEmpty);
+      final cohortId = (cohorts.first as Map<String, dynamic>)['id'] as String;
+
+      // Reject non-poltekkes email domain
+      final badDomainRes = await sendJson(
+        'POST',
+        '/api/v1/auth/register',
+        body: <String, dynamic>{
+          'name': 'Bukan Poltekkes',
+          'email': 'user@gmail.com',
+          'password': 'Password123!',
+          'cohortId': cohortId,
+        },
+      );
+      expect(badDomainRes['statusCode'], 400);
+
+      // Register valid poltekkes student
+      final regRes = await sendJson(
+        'POST',
+        '/api/v1/auth/register',
+        body: <String, dynamic>{
+          'name': 'Alya Putri',
+          'email': 'alya.new@poltekkes-tsm.ac.id',
+          'password': 'Password123!',
+          'cohortId': cohortId,
+          'targetBand': 5.5,
+          'privacyConsent': <String, dynamic>{
+            'voiceRetention': true,
+            'campusAnalytics': true,
+          },
+        },
+      );
+      expect(regRes['statusCode'], 201);
+      final regData = regRes['body']['data'] as Map<String, dynamic>;
+      final token = regData['accessToken'] as String;
+      expect(
+        (regData['user'] as Map<String, dynamic>)['role'],
+        'student',
+      );
+
+      // Duplicate email rejected with 409
+      final dupRes = await sendJson(
+        'POST',
+        '/api/v1/auth/register',
+        body: <String, dynamic>{
+          'name': 'Alya Duplicate',
+          'email': 'alya.new@poltekkes-tsm.ac.id',
+          'password': 'Password123!',
+          'cohortId': cohortId,
+        },
+      );
+      expect(dupRes['statusCode'], 409);
+
+      // Token works for GET /api/v1/me
+      final meRes = await sendJson('GET', '/api/v1/me', token: token);
+      expect(meRes['statusCode'], 200);
+      expect(
+        (meRes['body']['data'] as Map<String, dynamic>)['name'],
+        'Alya Putri',
+      );
+    });
+
+    test(
+        'POST /api/v1/attempts evaluates write_an_email free-text and updates band',
+        () async {
+      final adminToken =
+          await loginAs('admin@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final studentToken =
+          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+
+      final meBefore = await sendJson('GET', '/api/v1/me', token: studentToken);
+      final bandBefore =
+          ((meBefore['body']['data'] as Map<String, dynamic>)['currentBand']
+                  as num)
+              .toDouble();
+
+      // Create a free-text write_an_email question
+      final createQRes = await sendJson(
+        'POST',
+        '/api/v1/admin/questions',
+        token: adminToken,
+        body: <String, dynamic>{
+          'section': 'writing',
+          'subSkill': 'write_an_email',
+          'difficultyBand': 4.5,
+          'prompt':
+              'Write an email to your clinical supervisor requesting a reschedule for tomorrow.',
+          'options': <String>[],
+          'explanation': 'Include greeting, clear reason, new date, and closing.',
+          'status': 'published',
+        },
+      );
+      expect(createQRes['statusCode'], 201);
+      final questionId =
+          (createQRes['body']['data'] as Map<String, dynamic>)['id'] as String;
+
+      // Reject empty userResponse
+      final emptyRes = await sendJson(
+        'POST',
+        '/api/v1/attempts',
+        token: studentToken,
+        body: <String, dynamic>{
+          'questionId': questionId,
+          'userResponse': '   ',
+          'durationSec': 30,
+        },
+      );
+      expect(emptyRes['statusCode'], 400);
+      expect(
+        (emptyRes['body']['error'] as Map<String, dynamic>)['code'],
+        'VALIDATION_ERROR',
+      );
+
+      // Submit valid free-text email response
+      final attemptRes = await sendJson(
+        'POST',
+        '/api/v1/attempts',
+        token: studentToken,
+        body: <String, dynamic>{
+          'questionId': questionId,
+          'userResponse':
+              'Dear Dr. Sari,\n\nI am writing to respectfully request a reschedule for our clinical supervision session tomorrow because I have a mandatory campus vaccination duty. However, I am fully available on Thursday morning at 9:00 AM if that works for you.\n\nBest regards,\nEmma',
+          'durationSec': 180,
+        },
+      );
+      expect(attemptRes['statusCode'], 201);
+      final data = attemptRes['body']['data'] as Map<String, dynamic>;
+      expect(data['bandScore'], isA<num>());
+      expect((data['bandScore'] as num).toDouble(), greaterThanOrEqualTo(3.5));
+      expect((data['bandScore'] as num).toDouble(), lessThanOrEqualTo(6.0));
+      expect(data['isCorrect'], isTrue);
+      expect(data['modelUsed'], isNotEmpty);
+      expect(data['explanation'], isNotEmpty);
+
+      final updatedBand = (data['updatedCurrentBand'] as num).toDouble();
+      expect(updatedBand, greaterThan(bandBefore));
+
+      final meAfter = await sendJson('GET', '/api/v1/me', token: studentToken);
+      expect(
+        ((meAfter['body']['data'] as Map<String, dynamic>)['currentBand']
+                as num)
+            .toDouble(),
+        updatedBand,
+      );
+    });
+
+    test('Admin Master Data CRUD (users, cohorts, drills, band-config) + RBAC',
+        () async {
+      final studentToken =
+          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final forbiddenUsers = await sendJson(
+        'GET',
+        '/api/v1/admin/users',
+        token: studentToken,
+      );
+      expect(forbiddenUsers['statusCode'], 403);
+
+      final adminToken =
+          await loginAs('admin@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+
+      final cohortRes = await sendJson(
+        'POST',
+        '/api/v1/admin/cohorts',
+        token: adminToken,
+        body: <String, dynamic>{
+          'name': 'Class TOEFL-B',
+          'institution': 'UPT Bahasa',
+          'semester': '2026/2027-2',
+          'seatLimit': 40,
+          'defaultAiCreditLimit': 30,
+        },
+      );
+      expect(cohortRes['statusCode'], 201);
+      final cohortId =
+          (cohortRes['body']['data'] as Map<String, dynamic>)['id'] as String;
+
+      final userRes = await sendJson(
+        'POST',
+        '/api/v1/admin/users',
+        token: adminToken,
+        body: <String, dynamic>{
+          'name': 'Dosen Baru',
+          'email': 'dosen.baru@poltekkes-tsm.ac.id',
+          'password': 'LecturerPass123!',
+          'role': 'lecturer',
+          'cohortId': cohortId,
+          'aiCreditLimit': 50,
+        },
+      );
+      expect(userRes['statusCode'], 201);
+      final lecturerId =
+          (userRes['body']['data'] as Map<String, dynamic>)['id'] as String;
+
+      // Newly created lecturer can log in
+      final lecturerToken =
+          await loginAs('dosen.baru@poltekkes-tsm.ac.id', 'LecturerPass123!');
+      expect(lecturerToken, isNotEmpty);
+
+      // Assign lecturerIds to cohort & archive cohort
+      final patchCohortRes = await sendJson(
+        'PATCH',
+        '/api/v1/admin/cohorts/$cohortId',
+        token: adminToken,
+        body: <String, dynamic>{
+          'lecturerIds': <String>[lecturerId],
+        },
+      );
+      expect(patchCohortRes['statusCode'], 200);
+      expect(
+        (patchCohortRes['body']['data'] as Map<String, dynamic>)['lecturerIds'],
+        contains(lecturerId),
+      );
+
+      final archiveCohortRes = await sendJson(
+        'DELETE',
+        '/api/v1/admin/cohorts/$cohortId',
+        token: adminToken,
+      );
+      expect(archiveCohortRes['statusCode'], 200);
+      expect(
+        (archiveCohortRes['body']['data'] as Map<String, dynamic>)['status'],
+        'archived',
+      );
+
+      // Delete created user & verify self-delete is blocked
+      final delUserRes = await sendJson(
+        'DELETE',
+        '/api/v1/admin/users/$lecturerId',
+        token: adminToken,
+      );
+      expect(delUserRes['statusCode'], 200);
+
+      final selfDelRes = await sendJson(
+        'DELETE',
+        '/api/v1/admin/users/6650a1b2c3d4e5f600000007',
+        token: adminToken,
+      );
+      expect(selfDelRes['statusCode'], 400);
+
+      final drillRes = await sendJson(
+        'POST',
+        '/api/v1/admin/drills',
+        token: adminToken,
+        body: <String, dynamic>{
+          'title': 'Pilot Diagnostic Drill',
+          'type': 'micro_drill',
+          'section': 'reading',
+          'estimatedMinutes': 10,
+          'questionIds': <String>['6650a1b2c3d4e5f600000201'],
+        },
+      );
+      expect(drillRes['statusCode'], 201);
+
+      final bandRes = await sendJson(
+        'PATCH',
+        '/api/v1/admin/band-config',
+        token: adminToken,
+        body: <String, dynamic>{'objectiveStep': 0.2, 'aiBlendWeight': 0.4},
+      );
+      expect(bandRes['statusCode'], 200);
+      expect(
+        (bandRes['body']['data'] as Map<String, dynamic>)['objectiveStep'],
+        0.2,
+      );
     });
   });
 }

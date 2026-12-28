@@ -102,6 +102,50 @@ class AuthController extends Notifier<AuthState> {
     }
   }
 
+  Future<bool> register({
+    required String name,
+    required String email,
+    required String password,
+    required String cohortId,
+    required double targetBand,
+    required bool voiceRetention,
+    required bool campusAnalytics,
+  }) async {
+    state = state.copyWith(isLoading: true, clearError: true);
+    try {
+      await ref.read(apiClientProvider).register(
+            name: name,
+            email: email,
+            password: password,
+            cohortId: cohortId,
+            targetBand: targetBand,
+            voiceRetention: voiceRetention,
+            campusAnalytics: campusAnalytics,
+          );
+      state = const AuthState(
+        isAuthenticated: true,
+        role: 'student',
+        isLoading: false,
+      );
+      ref.invalidate(profileProvider);
+      ref.invalidate(drillsProvider);
+      ref.invalidate(cohortAnalyticsProvider);
+      return true;
+    } on ApiException catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: e.message,
+      );
+      return false;
+    } catch (_) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: 'Unable to register. Please try again.',
+      );
+      return false;
+    }
+  }
+
   Future<void> logout() async {
     await ref.read(apiClientProvider).logout();
     state = const AuthState(
@@ -229,4 +273,8 @@ final cachedDrillIdsProvider =
 
 final cohortAnalyticsProvider = FutureProvider<CohortAnalytics>((ref) {
   return ref.watch(apiClientProvider).fetchCohortAnalytics();
+});
+
+final publicCohortsProvider = FutureProvider<List<PublicCohortOption>>((ref) {
+  return ref.watch(apiClientProvider).fetchPublicCohorts();
 });

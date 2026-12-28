@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../features/admin/admin_dashboard_screen.dart';
 import '../../features/auth/login_screen.dart';
+import '../../features/auth/register_screen.dart';
 import '../../features/cohort/cohort_screen.dart';
 import '../../features/cohort/streak_celebration_screen.dart';
 import '../../features/drills/drill_runner_screen.dart';
@@ -27,12 +28,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       final auth = ref.read(authControllerProvider);
       final hasAccess = auth.hasAccess;
-      final isLoggingIn = state.matchedLocation == '/login';
+      final isAuthRoute = state.matchedLocation == '/login' ||
+          state.matchedLocation == '/register';
 
-      if (!hasAccess && !isLoggingIn) {
+      if (!hasAccess && !isAuthRoute) {
         return '/login';
       }
-      if (hasAccess && isLoggingIn) {
+      if (hasAccess && isAuthRoute) {
         return auth.isStaff ? '/admin/overview' : '/home';
       }
       if (hasAccess && auth.isStaff && state.matchedLocation == '/home') {
@@ -49,6 +51,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/login',
         builder: (context, state) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: '/register',
+        builder: (context, state) => const RegisterScreen(),
       ),
       GoRoute(
         path: '/admin',
@@ -78,6 +84,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
+                path: '/admin/drills',
+                builder: (context, state) => const AdminDrillsPage(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
                 path: '/admin/mock-lab',
                 builder: (context, state) => const AdminMockLabPage(),
               ),
@@ -88,6 +102,30 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/admin/reports',
                 builder: (context, state) => const AdminReportsPage(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/admin/users',
+                builder: (context, state) => const AdminUsersView(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/admin/cohorts',
+                builder: (context, state) => const AdminCohortsView(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/admin/bands',
+                builder: (context, state) => const AdminBandConfigView(),
               ),
             ],
           ),

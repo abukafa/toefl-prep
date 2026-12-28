@@ -29,6 +29,7 @@ class _DrillRunnerScreenState extends ConsumerState<DrillRunnerScreen> {
   int _elapsedSeconds = 0;
   Timer? _timer;
   final AudioPlayer _audioPlayer = AudioPlayer();
+  final TextEditingController _writingController = TextEditingController();
   bool _isPlayingAudio = false;
   Duration _audioPosition = Duration.zero;
   Duration _audioDuration = Duration.zero;
@@ -58,6 +59,7 @@ class _DrillRunnerScreenState extends ConsumerState<DrillRunnerScreen> {
   void dispose() {
     _timer?.cancel();
     _audioPlayer.dispose();
+    _writingController.dispose();
     super.dispose();
   }
 
@@ -92,9 +94,39 @@ class _DrillRunnerScreenState extends ConsumerState<DrillRunnerScreen> {
     });
   }
 
+  int _wordCount(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return 0;
+    return trimmed.split(RegExp(r'\s+')).length;
+  }
+
+  Future<void> _submitWriting(DrillPack drill, QuestionItem question) async {
+    final text = _writingController.text.trim();
+    if (_attemptResult != null || _isSubmitting || text.isEmpty) return;
+
+    setState(() => _isSubmitting = true);
+
+    final result = await ref
+        .read(apiClientProvider)
+        .submitAttempt(
+          drillId: drill.id,
+          questionId: question.id,
+          userResponse: text,
+          durationSec: _elapsedSeconds,
+        );
+
+    if (!mounted) return;
+    setState(() {
+      _attemptResult = result;
+      _isSubmitting = false;
+      if (result.isCorrect) _correctCount++;
+    });
+  }
+
   Future<void> _nextQuestion(DrillPack drill) async {
     await _audioPlayer.stop();
     if (_currentIndex + 1 < drill.questions.length) {
+      _writingController.clear();
       setState(() {
         _currentIndex++;
         _selectedOptionId = null;
@@ -302,21 +334,17 @@ class _DrillRunnerScreenState extends ConsumerState<DrillRunnerScreen> {
                       ],
                       Text(question.prompt, style: textTheme.titleMedium),
                       const SizedBox(height: AppSpacing.lg),
-                      for (var i = 0; i < question.options.length; i++) ...[
-                        _buildOptionTile(drill, question, i),
-                        const SizedBox(height: AppSpacing.md),
+                      if (question.options.isEmpty) ...[
+                        _buildWritingInput(drill, question, textTheme),
+                      ] else ...[
+                        for (var i = 0; i < question.options.length; i++) ...[
+                          _buildOptionTile(drill, question, i),
+                          const SizedBox(height: AppSpacing.md),
+                        ],
                       ],
                       if (_attemptResult != null) ...[
                         const SizedBox(height: AppSpacing.sm),
-                        FeedbackBanner(
-                          title: _attemptResult!.isCorrect
-                              ? 'Correct!'
-                              : 'Not quite right',
-                          reason: _attemptResult!.explanation,
-                          tone: _attemptResult!.isCorrect
-                              ? FeedbackTone.success
-                              : FeedbackTone.error,
-                        ),
+                        _buildFeedbackBanner(question),
                       ],
                       const SizedBox(height: AppSpacing.xl),
                     ],
@@ -378,6 +406,107 @@ class _DrillRunnerScreenState extends ConsumerState<DrillRunnerScreen> {
       label: option.label,
       state: state,
       onTap: () => _selectOption(drill, question, option.id),
+    );
+  }
+
+  Widget _buildWritingInput(
+    DrillPack drill,
+    QuestionItem question,
+    TextTheme textTheme,
+  ) {
+    final words = _wordCount(_writingController.text);
+    final canSubmit =
+        !_isSubmitting &&
+        _attemptResult == null &&
+        _writingController.text.trim().isNotEmpty;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (question.rubricHint != null &&
+            question.rubricHint!.trim().isNotEmpty) ...[
+          BandBadge(
+            label: question.rubricHint!,
+            tone: BandBadgeTone.teal,
+            icon: Icons.edit_note_rounded,
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ],
+        TextField(
+          controller: _writingController,
+          enabled: _attemptResult == null && !_isSubmitting,
+          minLines: 6,
+          maxLines: 12,
+          onChanged: (_) => setState(() {}),
+          style: textTheme.bodyMedium,
+          decoration: InputDecoration(
+            hintText: 'Write your response here...',
+            hintStyle: textTheme.bodyMedium?.copyWith(
+              color: AppColors.textMuted,
+            ),
+            filled: true,
+            fillColor: AppColors.cardWhite,
+            contentPadding: const EdgeInsets.all(AppSpacing.lg),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              borderSide: const BorderSide(color: AppColors.borderSubtle),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              borderSide: const BorderSide(color: AppColors.borderSubtle),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              borderSide: const BorderSide(
+                color: AppColors.primaryTeal,
+                width: AppSizes.borderMedium,
+              ),
+            ),
+            disabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              borderSide: const BorderSide(color: AppColors.borderSubtle),
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Align(
+          alignment: Alignment.centerRight,
+          child: Text(
+            '$words words',
+            style: textTheme.labelMedium?.copyWith(color: AppColors.textMuted),
+          ),
+        ),
+        if (_attemptResult == null) ...[
+          const SizedBox(height: AppSpacing.md),
+          PrimaryCtaButton(
+            label: 'Submit Response',
+            isLoading: _isSubmitting,
+            onPressed: canSubmit
+                ? () => _submitWriting(drill, question)
+                : null,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildFeedbackBanner(QuestionItem question) {
+    final result = _attemptResult!;
+    if (question.options.isEmpty) {
+      final bandScore = result.bandScore;
+      return FeedbackBanner(
+        title: bandScore != null
+            ? 'Estimated Band ${bandScore.toStringAsFixed(1)} / 6.0'
+            : 'Response Evaluated',
+        reason: result.explanation,
+        tone: result.isCorrect ? FeedbackTone.success : FeedbackTone.info,
+      );
+    }
+
+    return FeedbackBanner(
+      title: result.isCorrect ? 'Correct!' : 'Not quite right',
+      reason: result.explanation,
+      tone: result.isCorrect ? FeedbackTone.success : FeedbackTone.error,
     );
   }
 }

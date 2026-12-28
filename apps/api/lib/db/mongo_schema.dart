@@ -8,6 +8,7 @@ abstract final class MongoCollections {
   static const String questions = 'questions';
   static const String drills = 'drills';
   static const String attempts = 'attempts';
+  static const String bandConfigs = 'band_configs';
 
   static const List<String> all = <String>[
     users,
@@ -16,6 +17,7 @@ abstract final class MongoCollections {
     questions,
     drills,
     attempts,
+    bandConfigs,
   ];
 }
 

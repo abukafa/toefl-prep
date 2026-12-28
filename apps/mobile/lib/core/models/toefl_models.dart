@@ -212,6 +212,8 @@ class DrillPack {
     required this.questionCount,
     required this.isOfflineReady,
     this.questions = const [],
+    this.questionIds = const [],
+    this.status = 'published',
   });
 
   final String id;
@@ -222,10 +224,16 @@ class DrillPack {
   final int questionCount;
   final bool isOfflineReady;
   final List<QuestionItem> questions;
+  final List<String> questionIds;
+  final String status;
 
   String get metaLabel => '$estimatedMinutes min • $questionCount Qs';
 
-  DrillPack copyWith({List<QuestionItem>? questions}) {
+  DrillPack copyWith({
+    List<QuestionItem>? questions,
+    List<String>? questionIds,
+    String? status,
+  }) {
     return DrillPack(
       id: id,
       title: title,
@@ -235,6 +243,8 @@ class DrillPack {
       questionCount: questionCount,
       isOfflineReady: isOfflineReady,
       questions: questions ?? this.questions,
+      questionIds: questionIds ?? this.questionIds,
+      status: status ?? this.status,
     );
   }
 
@@ -243,6 +253,8 @@ class DrillPack {
     final parsedQuestions = rawQuestions
         .map((e) => QuestionItem.fromJson(e as Map<String, dynamic>))
         .toList();
+    final rawQuestionIds = json['questionIds'] as List<dynamic>? ?? const [];
+    final parsedQuestionIds = rawQuestionIds.map((e) => e.toString()).toList();
 
     return DrillPack(
       id: json['id'] as String? ?? '',
@@ -253,6 +265,8 @@ class DrillPack {
       questionCount: (json['questionCount'] as num?)?.toInt() ?? parsedQuestions.length,
       isOfflineReady: json['isOfflineReady'] as bool? ?? true,
       questions: parsedQuestions,
+      questionIds: parsedQuestionIds,
+      status: json['status'] as String? ?? 'published',
     );
   }
 
@@ -265,6 +279,8 @@ class DrillPack {
     'questionCount': questionCount,
     'isOfflineReady': isOfflineReady,
     'questions': questions.map((e) => e.toJson()).toList(),
+    'questionIds': questionIds,
+    'status': status,
   };
 }
 
@@ -275,6 +291,8 @@ class AttemptResult {
     required this.correctAnswer,
     required this.explanation,
     required this.updatedCurrentBand,
+    this.bandScore,
+    this.modelUsed,
   });
 
   final String attemptId;
@@ -282,6 +300,8 @@ class AttemptResult {
   final String correctAnswer;
   final String explanation;
   final double updatedCurrentBand;
+  final double? bandScore;
+  final String? modelUsed;
 
   factory AttemptResult.fromJson(Map<String, dynamic> json) {
     return AttemptResult(
@@ -290,6 +310,8 @@ class AttemptResult {
       correctAnswer: json['correctAnswer'] as String? ?? '',
       explanation: json['explanation'] as String? ?? '',
       updatedCurrentBand: (json['updatedCurrentBand'] as num?)?.toDouble() ?? 4.3,
+      bandScore: (json['bandScore'] as num?)?.toDouble(),
+      modelUsed: json['modelUsed'] as String?,
     );
   }
 }
@@ -486,6 +508,207 @@ class AdminQuestionItem {
       rubricHint: json['rubricHint'] as String?,
       status: json['status'] as String? ?? 'published',
       version: (json['version'] as num?)?.toInt() ?? 1,
+    );
+  }
+}
+
+class PublicCohortOption {
+  const PublicCohortOption({
+    required this.id,
+    required this.name,
+    required this.institution,
+    required this.semester,
+    required this.seatLimit,
+    required this.enrolledCount,
+    required this.availableSeats,
+  });
+
+  final String id;
+  final String name;
+  final String institution;
+  final String semester;
+  final int seatLimit;
+  final int enrolledCount;
+  final int availableSeats;
+
+  factory PublicCohortOption.fromJson(Map<String, dynamic> json) {
+    return PublicCohortOption(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      institution: json['institution'] as String? ?? '',
+      semester: json['semester'] as String? ?? '',
+      seatLimit: (json['seatLimit'] as num?)?.toInt() ?? 50,
+      enrolledCount: (json['enrolledCount'] as num?)?.toInt() ?? 0,
+      availableSeats: (json['availableSeats'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class AdminUserItem {
+  const AdminUserItem({
+    required this.id,
+    required this.name,
+    required this.email,
+    required this.role,
+    this.cohortId,
+    required this.targetBand,
+    required this.currentBand,
+    required this.aiCreditsUsed,
+    required this.aiCreditsLimit,
+  });
+
+  final String id;
+  final String name;
+  final String email;
+  final String role;
+  final String? cohortId;
+  final double targetBand;
+  final double currentBand;
+  final int aiCreditsUsed;
+  final int aiCreditsLimit;
+
+  factory AdminUserItem.fromJson(Map<String, dynamic> json) {
+    return AdminUserItem(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      email: json['email'] as String? ?? '',
+      role: json['role'] as String? ?? 'student',
+      cohortId: json['cohortId'] as String?,
+      targetBand: (json['targetBand'] as num?)?.toDouble() ?? 5.5,
+      currentBand: (json['currentBand'] as num?)?.toDouble() ?? 0.0,
+      aiCreditsUsed: (json['aiCreditsUsed'] as num?)?.toInt() ?? 0,
+      aiCreditsLimit: (json['aiCreditsLimit'] as num?)?.toInt() ?? 25,
+    );
+  }
+}
+
+class AdminCohortItem {
+  const AdminCohortItem({
+    required this.id,
+    required this.name,
+    required this.institution,
+    required this.semester,
+    this.lecturerIds = const [],
+    required this.seatLimit,
+    required this.enrolledCount,
+    required this.defaultAiCreditLimit,
+    required this.status,
+  });
+
+  final String id;
+  final String name;
+  final String institution;
+  final String semester;
+  final List<String> lecturerIds;
+  final int seatLimit;
+  final int enrolledCount;
+  final int defaultAiCreditLimit;
+  final String status;
+
+  factory AdminCohortItem.fromJson(Map<String, dynamic> json) {
+    final rawLecturers = json['lecturerIds'] as List<dynamic>? ?? const [];
+    return AdminCohortItem(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      institution: json['institution'] as String? ?? '',
+      semester: json['semester'] as String? ?? '',
+      lecturerIds: rawLecturers.map((e) => e.toString()).toList(),
+      seatLimit: (json['seatLimit'] as num?)?.toInt() ?? 50,
+      enrolledCount: (json['enrolledCount'] as num?)?.toInt() ?? 0,
+      defaultAiCreditLimit:
+          (json['defaultAiCreditLimit'] as num?)?.toInt() ?? 25,
+      status: json['status'] as String? ?? 'active',
+    );
+  }
+}
+
+class AdminDrillItem {
+  const AdminDrillItem({
+    required this.id,
+    required this.title,
+    required this.type,
+    required this.section,
+    required this.estimatedMinutes,
+    required this.questionIds,
+    required this.isOfflineReady,
+    required this.status,
+  });
+
+  final String id;
+  final String title;
+  final String type;
+  final String section;
+  final int estimatedMinutes;
+  final List<String> questionIds;
+  final bool isOfflineReady;
+  final String status;
+
+  factory AdminDrillItem.fromJson(Map<String, dynamic> json) {
+    final qIds = (json['questionIds'] as List<dynamic>? ?? const [])
+        .map((e) => e.toString())
+        .toList();
+    return AdminDrillItem(
+      id: json['id'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      type: json['type'] as String? ?? 'micro_drill',
+      section: json['section'] as String? ?? 'mixed',
+      estimatedMinutes: (json['estimatedMinutes'] as num?)?.toInt() ?? 5,
+      questionIds: qIds,
+      isOfflineReady: json['isOfflineReady'] as bool? ?? true,
+      status: json['status'] as String? ?? 'published',
+    );
+  }
+}
+
+class BandLevelRule {
+  const BandLevelRule({
+    required this.band,
+    required this.cefr,
+    required this.label,
+    required this.description,
+  });
+
+  final double band;
+  final String cefr;
+  final String label;
+  final String description;
+
+  factory BandLevelRule.fromJson(Map<String, dynamic> json) {
+    return BandLevelRule(
+      band: (json['band'] as num?)?.toDouble() ?? 1.0,
+      cefr: json['cefr'] as String? ?? '',
+      label: json['label'] as String? ?? '',
+      description: json['description'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'band': band,
+    'cefr': cefr,
+    'label': label,
+    'description': description,
+  };
+}
+
+class BandConfigModel {
+  const BandConfigModel({
+    required this.objectiveStep,
+    required this.aiBlendWeight,
+    required this.levels,
+  });
+
+  final double objectiveStep;
+  final double aiBlendWeight;
+  final List<BandLevelRule> levels;
+
+  factory BandConfigModel.fromJson(Map<String, dynamic> json) {
+    final rawLevels = json['levels'] as List<dynamic>? ?? const [];
+    return BandConfigModel(
+      objectiveStep: (json['objectiveStep'] as num?)?.toDouble() ?? 0.1,
+      aiBlendWeight: (json['aiBlendWeight'] as num?)?.toDouble() ?? 0.3,
+      levels: rawLevels
+          .map((e) => BandLevelRule.fromJson(e as Map<String, dynamic>))
+          .toList(),
     );
   }
 }

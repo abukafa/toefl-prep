@@ -9,6 +9,7 @@ import '../db/mongo_schema.dart';
 import '../middleware/ai_credit_guard.dart';
 import '../middleware/auth_middleware.dart';
 import '../repositories/toefl_repository.dart';
+import '../services/ai_speaking_service.dart';
 import '../services/media_storage_service.dart';
 import '../utils/http_response.dart';
 import '../utils/token_service.dart';
@@ -19,14 +20,18 @@ class ToeflApiRouter {
     required this.repository,
     required this.tokenService,
     MediaStorageService? mediaStorageService,
+    AiSpeakingService? aiSpeakingService,
   })  : _aiCreditGuard = AiCreditGuardMiddleware(repository),
         _mediaStorage = mediaStorageService ??
-            MediaStorageService(MediaStorageConfig.fromEnvironment());
+            MediaStorageService(MediaStorageConfig.fromEnvironment()),
+        _aiSpeakingService = aiSpeakingService ??
+            AiSpeakingService(config: AiSpeakingConfig.fromEnvironment());
 
   final ToeflRepository repository;
   final TokenService tokenService;
   final AiCreditGuardMiddleware _aiCreditGuard;
   final MediaStorageService _mediaStorage;
+  final AiSpeakingService _aiSpeakingService;
 
   Handler get handler {
     final router = Router();
@@ -36,12 +41,15 @@ class ToeflApiRouter {
       UserRoles.admin,
       UserRoles.lecturer,
     ]);
+    final adminOnly = requireRole(<String>[UserRoles.admin]);
 
     // Health check
     router.get('/', _healthHandler);
     router.get('/api/v1/health', _healthHandler);
 
     // 4.1 Auth & Profile
+    router.get('/api/v1/cohorts/public', _listPublicCohortsHandler);
+    router.post('/api/v1/auth/register', _registerHandler);
     router.post('/api/v1/auth/login', _loginHandler);
     router.get('/api/v1/me', Pipeline().addMiddleware(auth).addHandler(_meHandler));
     router.patch(
@@ -123,11 +131,113 @@ class ToeflApiRouter {
           .addHandler(_adminDeleteQuestionHandler),
     );
     router.get(
+      '/api/v1/admin/drills',
+      Pipeline()
+          .addMiddleware(auth)
+          .addMiddleware(staffOnly)
+          .addHandler(_adminListDrillsHandler),
+    );
+    router.post(
+      '/api/v1/admin/drills',
+      Pipeline()
+          .addMiddleware(auth)
+          .addMiddleware(staffOnly)
+          .addHandler(_adminCreateDrillHandler),
+    );
+    router.patch(
+      '/api/v1/admin/drills/<id>',
+      Pipeline()
+          .addMiddleware(auth)
+          .addMiddleware(staffOnly)
+          .addHandler(_adminUpdateDrillHandler),
+    );
+    router.delete(
+      '/api/v1/admin/drills/<id>',
+      Pipeline()
+          .addMiddleware(auth)
+          .addMiddleware(staffOnly)
+          .addHandler(_adminDeleteDrillHandler),
+    );
+    router.get(
       '/api/v1/admin/export',
       Pipeline()
           .addMiddleware(auth)
           .addMiddleware(staffOnly)
           .addHandler(_adminExportHandler),
+    );
+
+    // 4.6 Admin Master Data (Users, Cohorts, Drills, Band Config)
+    router.get(
+      '/api/v1/admin/users',
+      Pipeline()
+          .addMiddleware(auth)
+          .addMiddleware(staffOnly)
+          .addHandler(_adminListUsersHandler),
+    );
+    router.post(
+      '/api/v1/admin/users',
+      Pipeline()
+          .addMiddleware(auth)
+          .addMiddleware(adminOnly)
+          .addHandler(_adminCreateUserHandler),
+    );
+    router.patch(
+      '/api/v1/admin/users/<id>',
+      Pipeline()
+          .addMiddleware(auth)
+          .addMiddleware(adminOnly)
+          .addHandler(_adminUpdateUserHandler),
+    );
+    router.delete(
+      '/api/v1/admin/users/<id>',
+      Pipeline()
+          .addMiddleware(auth)
+          .addMiddleware(adminOnly)
+          .addHandler(_adminDeleteUserHandler),
+    );
+
+    router.get(
+      '/api/v1/admin/cohorts',
+      Pipeline()
+          .addMiddleware(auth)
+          .addMiddleware(staffOnly)
+          .addHandler(_adminListCohortsHandler),
+    );
+    router.post(
+      '/api/v1/admin/cohorts',
+      Pipeline()
+          .addMiddleware(auth)
+          .addMiddleware(adminOnly)
+          .addHandler(_adminCreateCohortHandler),
+    );
+    router.patch(
+      '/api/v1/admin/cohorts/<id>',
+      Pipeline()
+          .addMiddleware(auth)
+          .addMiddleware(adminOnly)
+          .addHandler(_adminUpdateCohortHandler),
+    );
+    router.delete(
+      '/api/v1/admin/cohorts/<id>',
+      Pipeline()
+          .addMiddleware(auth)
+          .addMiddleware(adminOnly)
+          .addHandler(_adminDeleteCohortHandler),
+    );
+
+    router.get(
+      '/api/v1/admin/band-config',
+      Pipeline()
+          .addMiddleware(auth)
+          .addMiddleware(staffOnly)
+          .addHandler(_adminGetBandConfigHandler),
+    );
+    router.patch(
+      '/api/v1/admin/band-config',
+      Pipeline()
+          .addMiddleware(auth)
+          .addMiddleware(adminOnly)
+          .addHandler(_adminUpdateBandConfigHandler),
     );
 
     return router.call;
@@ -139,6 +249,113 @@ class ToeflApiRouter {
       'service': 'toefl-api',
       'timestamp': DateTime.now().toUtc().toIso8601String(),
     });
+  }
+
+  Future<Response> _listPublicCohortsHandler(Request request) async {
+    final cohorts = await repository.listPublicCohorts();
+    return ApiResponse.ok(cohorts);
+  }
+
+  Future<Response> _registerHandler(Request request) async {
+    final body = await _readJsonBody(request);
+    if (body == null) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Request body must be a valid JSON object.',
+      );
+    }
+
+    final name = (body['name'] as String?)?.trim() ?? '';
+    final email = (body['email'] as String?)?.trim().toLowerCase() ?? '';
+    final password = body['password'] as String? ?? '';
+    final cohortId = (body['cohortId'] as String?)?.trim() ?? '';
+    final rawTarget = body['targetBand'];
+    final targetBand = rawTarget is num ? rawTarget.toDouble() : 5.5;
+    final consentRaw = body['privacyConsent'] as Map<String, dynamic>?;
+    final voiceRetention = consentRaw?['voiceRetention'] as bool? ?? true;
+    final campusAnalytics = consentRaw?['campusAnalytics'] as bool? ?? true;
+
+    if (name.length < 2) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Name must be at least 2 characters.',
+      );
+    }
+    final emailParts = email.split('@');
+    final isValidEmailFormat =
+        emailParts.length == 2 &&
+        emailParts[0].isNotEmpty &&
+        emailParts[1].contains('.');
+    if (!isValidEmailFormat || !emailParts[1].contains('poltekkes')) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message:
+            'Please use a valid campus email with a domain containing "poltekkes".',
+      );
+    }
+    if (password.length < 8) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Password must be at least 8 characters.',
+      );
+    }
+    if (cohortId.isEmpty) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'cohortId is required.',
+      );
+    }
+    if (targetBand < 1.0 || targetBand > 6.0) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'targetBand must be between 1.0 and 6.0.',
+      );
+    }
+
+    try {
+      final created = await repository.registerStudent(
+        name: name,
+        email: email,
+        passwordHash: TokenService.hashPassword(password),
+        cohortId: cohortId,
+        targetBand: targetBand,
+        voiceRetention: voiceRetention,
+        campusAnalytics: campusAnalytics,
+      );
+      final userId = created['_id'] as String;
+      final role = created['role'] as String;
+      final userCohortId = created['cohortId'] as String?;
+      final accessToken = tokenService.signToken(
+        userId: userId,
+        email: created['email'] as String,
+        role: role,
+        cohortId: userCohortId,
+      );
+
+      return ApiResponse.created(<String, dynamic>{
+        'accessToken': accessToken,
+        'expiresInSec': TokenService.defaultTtlSeconds,
+        'user': <String, dynamic>{
+          'id': userId,
+          'name': created['name'],
+          'email': created['email'],
+          'role': role,
+          'cohortId': userCohortId,
+        },
+      });
+    } on RegistrationException catch (e) {
+      return ApiResponse.error(
+        e.statusCode,
+        code: e.code,
+        message: e.message,
+      );
+    }
   }
 
   Future<Response> _loginHandler(Request request) async {
@@ -352,13 +569,57 @@ class ToeflApiRouter {
     }
 
     final userResponse = body['userResponse'];
+    final durationSec = max(0, (body['durationSec'] as num?)?.toInt() ?? 0);
+    final options = question['options'] as List?;
+    final isFreeTextWriting =
+        question['section'] == QuestionSections.writing &&
+        (options == null || options.isEmpty);
+
+    if (isFreeTextWriting) {
+      if (userResponse is! String || userResponse.trim().isEmpty) {
+        return ApiResponse.error(
+          400,
+          code: 'VALIDATION_ERROR',
+          message:
+              'userResponse must be a non-empty string for writing prompts.',
+        );
+      }
+
+      final result = await _aiSpeakingService.evaluateWriting(
+        prompt: (question['prompt'] as String?) ?? '',
+        responseText: userResponse.trim(),
+        rubricHint: question['explanation'] as String?,
+      );
+      final isCorrect = result.bandScore >= 3.5;
+
+      final created = await repository.createAttempt(
+        userId: claims.userId,
+        cohortId: claims.cohortId,
+        drillId: body['drillId'] as String?,
+        questionId: questionId,
+        userResponse: userResponse.trim(),
+        isCorrect: isCorrect,
+        aiEvaluation: result.toAiEvaluationMap(),
+        durationSec: durationSec,
+      );
+
+      return ApiResponse.created(<String, dynamic>{
+        'attemptId': created['attemptId'],
+        'isCorrect': isCorrect,
+        'correctAnswer': question['correctAnswer'],
+        'bandScore': result.bandScore,
+        'modelUsed': result.modelUsed,
+        'explanation': result.feedback,
+        'updatedCurrentBand': created['updatedCurrentBand'],
+      });
+    }
+
     final correctAnswer = question['correctAnswer'];
     bool? isCorrect;
     if (correctAnswer != null) {
       isCorrect = _compareAnswer(userResponse, correctAnswer);
     }
 
-    final durationSec = max(0, (body['durationSec'] as num?)?.toInt() ?? 0);
     final created = await repository.createAttempt(
       userId: claims.userId,
       cohortId: claims.cohortId,
@@ -401,12 +662,25 @@ class ToeflApiRouter {
     }
 
     final durationSec = max(1, (body['durationSec'] as num?)?.toInt() ?? 45);
-    final evaluation = _evaluateSpeakingStub(
+    final question = await repository.findQuestionById(questionId);
+    final prompt = (question?['prompt'] as String?) ?? '';
+
+    List<int>? audioBytes;
+    if (!audioStorageKey.contains('..')) {
+      final localFile = File('.local_media/$audioStorageKey');
+      if (await localFile.exists()) {
+        audioBytes = await localFile.readAsBytes();
+      }
+    }
+
+    final result = await _aiSpeakingService.evaluateSpeaking(
+      prompt: prompt,
       audioStorageKey: audioStorageKey,
       durationSec: durationSec,
+      audioBytes: audioBytes,
+      mimeType: _audioMimeTypeFromKey(audioStorageKey),
     );
-    final transcript = evaluation['transcript'] as String;
-    final aiEval = evaluation['aiEvaluation'] as Map<String, dynamic>;
+    final aiEval = result.toAiEvaluationMap();
 
     final created = await repository.createAttempt(
       userId: claims.userId,
@@ -414,19 +688,21 @@ class ToeflApiRouter {
       drillId: body['drillId'] as String?,
       questionId: questionId,
       audioStorageKey: audioStorageKey,
-      transcript: transcript,
+      transcript: result.transcript,
       aiEvaluation: aiEval,
       durationSec: durationSec,
     );
 
     return ApiResponse.ok(<String, dynamic>{
       'attemptId': created['attemptId'],
-      'transcript': transcript,
-      'bandScore': aiEval['bandScore'],
-      'pronunciation': aiEval['pronunciation'],
-      'coherence': aiEval['coherence'],
-      'lexicalResource': aiEval['lexicalResource'],
-      'fillerCount': aiEval['fillerCount'],
+      'transcript': result.transcript,
+      'bandScore': result.bandScore,
+      'pronunciation': result.pronunciation,
+      'coherence': result.coherence,
+      'lexicalResource': result.lexicalResource,
+      'fillerCount': result.fillerCount,
+      'feedback': result.feedback,
+      'modelUsed': result.modelUsed,
       'remainingCredits': creditResult.remaining,
       'aiEvaluation': aiEval,
       'aiCredits': <String, dynamic>{
@@ -576,6 +852,92 @@ class ToeflApiRouter {
         404,
         code: 'NOT_FOUND',
         message: 'Question "$id" not found.',
+      );
+    }
+    return ApiResponse.ok(archived);
+  }
+
+  Future<Response> _adminListDrillsHandler(Request request) async {
+    final q = request.url.queryParameters;
+    final page = max(1, int.tryParse(q['page'] ?? '1') ?? 1);
+    final limit = min(100, max(1, int.tryParse(q['limit'] ?? '20') ?? 20));
+
+    final result = await repository.listAdminDrills(
+      section: q['section'],
+      page: page,
+      limit: limit,
+    );
+    return ApiResponse.ok(result.items, meta: result.toMeta());
+  }
+
+  Future<Response> _adminCreateDrillHandler(Request request) async {
+    final body = await _readJsonBody(request);
+    if (body == null) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Request body must be a valid JSON object.',
+      );
+    }
+
+    final title = (body['title'] as String?)?.trim() ?? '';
+    final type = (body['type'] as String?)?.trim() ?? '';
+    final section = (body['section'] as String?)?.trim() ?? '';
+    final estimatedMinutes = body['estimatedMinutes'];
+    final questionIds = body['questionIds'];
+    if (title.isEmpty ||
+        type.isEmpty ||
+        section.isEmpty ||
+        estimatedMinutes is! num ||
+        estimatedMinutes <= 0 ||
+        questionIds is! List) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message:
+            'title, type, section, estimatedMinutes (> 0), and questionIds (array) are required.',
+      );
+    }
+
+    final created = await repository.createDrill(<String, dynamic>{
+      ...body,
+      'title': title,
+      'type': type,
+      'section': section,
+    });
+    return ApiResponse.created(created);
+  }
+
+  Future<Response> _adminUpdateDrillHandler(Request request) async {
+    final id = request.params['id'] ?? '';
+    final body = await _readJsonBody(request);
+    if (body == null) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Request body must be a valid JSON object.',
+      );
+    }
+
+    final updated = await repository.updateDrill(id, body);
+    if (updated == null) {
+      return ApiResponse.error(
+        404,
+        code: 'NOT_FOUND',
+        message: 'Drill "$id" not found.',
+      );
+    }
+    return ApiResponse.ok(updated);
+  }
+
+  Future<Response> _adminDeleteDrillHandler(Request request) async {
+    final id = request.params['id'] ?? '';
+    final archived = await repository.archiveDrill(id);
+    if (archived == null) {
+      return ApiResponse.error(
+        404,
+        code: 'NOT_FOUND',
+        message: 'Drill "$id" not found.',
       );
     }
     return ApiResponse.ok(archived);
@@ -766,6 +1128,177 @@ class ToeflApiRouter {
     );
   }
 
+  Future<Response> _adminListUsersHandler(Request request) async {
+    final q = request.url.queryParameters;
+    final page = max(1, int.tryParse(q['page'] ?? '1') ?? 1);
+    final limit = (int.tryParse(q['limit'] ?? '20') ?? 20).clamp(1, 100);
+    final res = await repository.listAdminUsers(
+      role: q['role'],
+      cohortId: q['cohortId'],
+      search: q['search'],
+      page: page,
+      limit: limit,
+    );
+    return ApiResponse.ok(res.items, meta: res.toMeta());
+  }
+
+  Future<Response> _adminCreateUserHandler(Request request) async {
+    final body = await _readJsonBody(request);
+    if (body == null) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Request body must be a valid JSON object.',
+      );
+    }
+    final name = (body['name'] as String?)?.trim() ?? '';
+    final email = (body['email'] as String?)?.trim().toLowerCase() ?? '';
+    final password = body['password'] as String? ?? 'ToeflDemo2026!';
+    final role = (body['role'] as String?)?.trim() ?? UserRoles.student;
+    if (name.isEmpty || !email.contains('@')) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Valid name and email are required.',
+      );
+    }
+    if (!const <String>[
+      UserRoles.student,
+      UserRoles.lecturer,
+      UserRoles.admin,
+    ].contains(role)) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid role.',
+      );
+    }
+    try {
+      final created = await repository.createUserByAdmin(<String, dynamic>{
+        ...body,
+        'name': name,
+        'email': email,
+        'role': role,
+        'passwordHash': TokenService.hashPassword(password),
+      });
+      return ApiResponse.created(created);
+    } on RegistrationException catch (e) {
+      return ApiResponse.error(e.statusCode, code: e.code, message: e.message);
+    }
+  }
+
+  Future<Response> _adminUpdateUserHandler(Request request) async {
+    final id = request.params['id'] ?? '';
+    final body = await _readJsonBody(request);
+    if (body == null) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Request body must be a valid JSON object.',
+      );
+    }
+    final patch = Map<String, dynamic>.from(body);
+    final rawPassword = patch.remove('password') as String?;
+    if (rawPassword != null && rawPassword.isNotEmpty) {
+      if (rawPassword.length < 8) {
+        return ApiResponse.error(
+          400,
+          code: 'VALIDATION_ERROR',
+          message: 'Password must be at least 8 characters.',
+        );
+      }
+      patch['passwordHash'] = TokenService.hashPassword(rawPassword);
+    }
+    final updated = await repository.updateUserByAdmin(id, patch);
+    if (updated == null) {
+      return ApiResponse.error(404, code: 'NOT_FOUND', message: 'User not found.');
+    }
+    return ApiResponse.ok(updated);
+  }
+
+  Future<Response> _adminDeleteUserHandler(Request request) async {
+    final claims = getAuthClaims(request)!;
+    final id = request.params['id'] ?? '';
+    if (id == claims.userId) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'You cannot delete your own active admin account.',
+      );
+    }
+    final deleted = await repository.deleteUserByAdmin(id);
+    if (!deleted) {
+      return ApiResponse.error(404, code: 'NOT_FOUND', message: 'User not found.');
+    }
+    return ApiResponse.ok(<String, dynamic>{'id': id, 'deleted': true});
+  }
+
+  Future<Response> _adminListCohortsHandler(Request request) async {
+    return ApiResponse.ok(await repository.listAdminCohorts());
+  }
+
+  Future<Response> _adminCreateCohortHandler(Request request) async {
+    final body = await _readJsonBody(request);
+    if (body == null || (body['name'] as String?)?.trim().isEmpty != false) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Cohort name is required.',
+      );
+    }
+    return ApiResponse.created(await repository.createCohort(body));
+  }
+
+  Future<Response> _adminUpdateCohortHandler(Request request) async {
+    final id = request.params['id'] ?? '';
+    final body = await _readJsonBody(request);
+    if (body == null) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Request body must be a valid JSON object.',
+      );
+    }
+    final updated = await repository.updateCohort(id, body);
+    if (updated == null) {
+      return ApiResponse.error(
+        404,
+        code: 'NOT_FOUND',
+        message: 'Cohort not found.',
+      );
+    }
+    return ApiResponse.ok(updated);
+  }
+
+  Future<Response> _adminDeleteCohortHandler(Request request) async {
+    final id = request.params['id'] ?? '';
+    final archived = await repository.archiveCohort(id);
+    if (archived == null) {
+      return ApiResponse.error(
+        404,
+        code: 'NOT_FOUND',
+        message: 'Cohort not found.',
+      );
+    }
+    return ApiResponse.ok(archived);
+  }
+
+  Future<Response> _adminGetBandConfigHandler(Request request) async {
+    return ApiResponse.ok(await repository.getBandConfig());
+  }
+
+  Future<Response> _adminUpdateBandConfigHandler(Request request) async {
+    final body = await _readJsonBody(request);
+    if (body == null) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Request body must be a valid JSON object.',
+      );
+    }
+    return ApiResponse.ok(await repository.updateBandConfig(body));
+  }
+
   Future<Map<String, dynamic>?> _readJsonBody(Request request) async {
     try {
       final raw = await request.readAsString();
@@ -786,31 +1319,13 @@ class ToeflApiRouter {
     return jsonEncode(userResponse) == jsonEncode(correctAnswer);
   }
 
-  Map<String, dynamic> _evaluateSpeakingStub({
-    required String audioStorageKey,
-    required int durationSec,
-  }) {
-    final seed = audioStorageKey.codeUnits.fold<int>(0, (a, b) => a + b);
-    final bandOptions = <double>[4.0, 4.5, 5.0, 5.5];
-    final bandScore = bandOptions[seed % bandOptions.length];
-    final pronunciation = 76 + (seed % 18);
-    final coherence = 74 + ((seed + durationSec) % 20);
-    final lexicalResource = 72 + ((seed * 3) % 20);
-    final fillerCount = 1 + (seed % 4);
-
-    return <String, dynamic>{
-      'transcript':
-          'The speaker explains the main academic concept clearly and supports it with relevant examples from the lecture.',
-      'aiEvaluation': <String, dynamic>{
-        'bandScore': bandScore,
-        'pronunciation': pronunciation,
-        'coherence': coherence,
-        'lexicalResource': lexicalResource,
-        'fillerCount': fillerCount,
-        'feedback':
-            'Clear main idea and logical transitions; reduce brief pauses between supporting examples.',
-      },
-    };
+  String _audioMimeTypeFromKey(String key) {
+    final lower = key.toLowerCase();
+    if (lower.endsWith('.wav')) return 'audio/wav';
+    if (lower.endsWith('.webm')) return 'audio/webm';
+    if (lower.endsWith('.mp3')) return 'audio/mpeg';
+    if (lower.endsWith('.ogg')) return 'audio/ogg';
+    return 'audio/mp4';
   }
 
   String _csvEscape(Object? value) {

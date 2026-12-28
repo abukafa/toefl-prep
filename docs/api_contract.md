@@ -191,6 +191,42 @@ Seluruh endpoint JSON mengembalikan struktur envelope seragam:
 
 ### 4.1 Auth & Profil
 
+#### `GET /cohorts/public`
+- **Auth:** Public
+- **Response `200` (`data`):** Daftar cohort aktif beserta kapasitas kursi:
+  ```json
+  [
+    {
+      "id": "6650a1b2c3d4e5f600000010",
+      "name": "Class TOEFL-A (MVP Pilot)",
+      "institution": "UPT Bahasa Poltekkes Tasikmalaya",
+      "semester": "2026/2027-1",
+      "seatLimit": 50,
+      "enrolledCount": 5,
+      "availableSeats": 45
+    }
+  ]
+  ```
+
+#### `POST /auth/register`
+- **Auth:** Public
+- **Aturan:** Role otomatis dikunci `"student"`, domain email wajib mengandung kata `"poltekkes"`, dan kuota `seatLimit` cohort diperiksa.
+- **Request Body:**
+  ```json
+  {
+    "name": "Alya Putri",
+    "email": "alya@poltekkes-tsm.ac.id",
+    "password": "Password123!",
+    "cohortId": "6650a1b2c3d4e5f600000010",
+    "targetBand": 5.5,
+    "privacyConsent": {
+      "voiceRetention": true,
+      "campusAnalytics": true
+    }
+  }
+  ```
+- **Response `201` (`data`):** Sama seperti `POST /auth/login` (`accessToken`, `expiresInSec`, `user`).
+
 #### `POST /auth/login`
 - **Auth:** Public
 - **Request Body:**
@@ -462,3 +498,19 @@ Seluruh endpoint JSON mengembalikan struktur envelope seragam:
   - Jika `format=csv`: `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="toefl-cohort-report.csv"`
   - Jika `format=pdf`: `Content-Type: application/pdf`, `Content-Disposition: attachment; filename="toefl-cohort-report.pdf"`
   - Jika gagal validasi (`400` / `403` / `404`): mengembalikan JSON envelope error standar.
+
+#### `GET/POST/PATCH/DELETE /admin/users`
+- **Auth:** `lecturer` (`GET`) | `admin` (`GET` / `POST` / `PATCH` / `DELETE`)
+- Mengelola akun pengguna (`name`, `email`, `password`, `role`, `cohortId`, `targetBand`, `aiCreditLimit`, `resetAiCredits`). `DELETE` menolak penghapusan akun sendiri (`400`).
+
+#### `GET/POST/PATCH/DELETE /admin/cohorts`
+- **Auth:** `lecturer` (`GET`) | `admin` (`GET` / `POST` / `PATCH` / `DELETE`)
+- Mengelola kelas/angkatan (`name`, `institution`, `semester`, `lecturerIds[]`, `seatLimit`, `defaultAiCreditLimit`, `status`). `DELETE` melakukan soft-delete (`status: "archived"`).
+
+#### `GET/POST/PATCH/DELETE /admin/drills`
+- **Auth:** `lecturer` | `admin`
+- Mengelola paket latihan (`title`, `type`, `section`, `estimatedMinutes`, `questionIds[]`, `isOfflineReady`, `status`).
+
+#### `GET/PATCH /admin/band-config`
+- **Auth:** `lecturer` (`GET`) | `admin` (`GET` / `PATCH`)
+- Mengelola referensi skala Band `1.0–6.0` (CEFR & deskripsi) serta bobot scoring (`objectiveStep`, `aiBlendWeight`).

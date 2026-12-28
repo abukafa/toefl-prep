@@ -7,6 +7,19 @@ import 'package:mongo_dart/mongo_dart.dart';
 import '../db/mongo_schema.dart';
 import '../utils/token_service.dart';
 
+/// Typed error thrown during student self-registration.
+class RegistrationException implements Exception {
+  const RegistrationException({
+    required this.statusCode,
+    required this.code,
+    required this.message,
+  });
+
+  final int statusCode;
+  final String code;
+  final String message;
+}
+
 /// Paginated list result returned by repository queries.
 class PaginatedResult<T> {
   const PaginatedResult({
@@ -97,6 +110,16 @@ abstract class ToeflRepository {
     bool? campusAnalytics,
   });
   Future<Map<String, dynamic>?> getCohortById(String id);
+  Future<List<Map<String, dynamic>>> listPublicCohorts();
+  Future<Map<String, dynamic>> registerStudent({
+    required String name,
+    required String email,
+    required String passwordHash,
+    required String cohortId,
+    required double targetBand,
+    required bool voiceRetention,
+    required bool campusAnalytics,
+  });
 
   Future<PaginatedResult<Map<String, dynamic>>> listDrills({
     String? section,
@@ -105,6 +128,19 @@ abstract class ToeflRepository {
     int page = 1,
     int limit = 20,
   });
+
+  Future<PaginatedResult<Map<String, dynamic>>> listAdminDrills({
+    String? section,
+    int page = 1,
+    int limit = 20,
+  });
+
+  Future<Map<String, dynamic>> createDrill(Map<String, dynamic> payload);
+  Future<Map<String, dynamic>?> updateDrill(
+    String id,
+    Map<String, dynamic> patch,
+  );
+  Future<Map<String, dynamic>?> archiveDrill(String id);
 
   Future<Map<String, dynamic>?> getDrillWithQuestions(String id);
   Future<Map<String, dynamic>?> findQuestionById(String id);
@@ -163,6 +199,32 @@ abstract class ToeflRepository {
     DateTime? from,
     DateTime? to,
   });
+
+  // Admin Master Data: Users, Cohorts, Drills & Band Config
+  Future<PaginatedResult<Map<String, dynamic>>> listAdminUsers({
+    String? role,
+    String? cohortId,
+    String? search,
+    int page = 1,
+    int limit = 20,
+  });
+  Future<Map<String, dynamic>> createUserByAdmin(Map<String, dynamic> data);
+  Future<Map<String, dynamic>?> updateUserByAdmin(
+    String id,
+    Map<String, dynamic> patch,
+  );
+  Future<bool> deleteUserByAdmin(String id);
+
+  Future<List<Map<String, dynamic>>> listAdminCohorts();
+  Future<Map<String, dynamic>> createCohort(Map<String, dynamic> data);
+  Future<Map<String, dynamic>?> updateCohort(
+    String id,
+    Map<String, dynamic> patch,
+  );
+  Future<Map<String, dynamic>?> archiveCohort(String id);
+
+  Future<Map<String, dynamic>> getBandConfig();
+  Future<Map<String, dynamic>> updateBandConfig(Map<String, dynamic> data);
 }
 
 /// Selects [MongoToeflRepository] when `MONGODB_URI` is set, otherwise
@@ -300,6 +362,106 @@ class InMemoryToeflRepository implements ToeflRepository {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> listPublicCohorts() async {
+    final result = <Map<String, dynamic>>[];
+    for (final c in _cohorts) {
+      if (c['status'] != 'active') continue;
+      final cohortId = c['_id'] as String;
+      final enrolledCount = _users
+          .where(
+            (u) =>
+                u['role'] == UserRoles.student && u['cohortId'] == cohortId,
+          )
+          .length;
+      final seatLimit = (c['seatLimit'] as num?)?.toInt() ?? 50;
+      result.add(<String, dynamic>{
+        'id': cohortId,
+        'name': c['name'],
+        'institution': c['institution'],
+        'semester': c['semester'],
+        'seatLimit': seatLimit,
+        'enrolledCount': enrolledCount,
+        'availableSeats': max(0, seatLimit - enrolledCount),
+      });
+    }
+    return result;
+  }
+
+  @override
+  Future<Map<String, dynamic>> registerStudent({
+    required String name,
+    required String email,
+    required String passwordHash,
+    required String cohortId,
+    required double targetBand,
+    required bool voiceRetention,
+    required bool campusAnalytics,
+  }) async {
+    final normalizedEmail = email.trim().toLowerCase();
+    final exists = _users.any(
+      (u) => (u['email'] as String?)?.toLowerCase() == normalizedEmail,
+    );
+    if (exists) {
+      throw const RegistrationException(
+        statusCode: 409,
+        code: 'CONFLICT',
+        message: 'Email is already registered.',
+      );
+    }
+
+    final cohort = _cohorts.where((c) => c['_id'] == cohortId).firstOrNull;
+    if (cohort == null || cohort['status'] != 'active') {
+      throw const RegistrationException(
+        statusCode: 404,
+        code: 'NOT_FOUND',
+        message: 'Selected cohort was not found or is inactive.',
+      );
+    }
+
+    final seatLimit = (cohort['seatLimit'] as num?)?.toInt() ?? 50;
+    final enrolledCount = _users
+        .where(
+          (u) => u['role'] == UserRoles.student && u['cohortId'] == cohortId,
+        )
+        .length;
+    if (enrolledCount >= seatLimit) {
+      throw const RegistrationException(
+        statusCode: 409,
+        code: 'CONFLICT',
+        message: 'Selected cohort has reached its seat limit.',
+      );
+    }
+
+    final defaultCreditLimit =
+        (cohort['defaultAiCreditLimit'] as num?)?.toInt() ?? 25;
+    final now = DateTime.now().toUtc();
+    final userId = ObjectId().oid;
+    final doc = <String, dynamic>{
+      '_id': userId,
+      'name': name.trim(),
+      'email': normalizedEmail,
+      'passwordHash': passwordHash,
+      'role': UserRoles.student,
+      'cohortId': cohortId,
+      'targetBand': targetBand,
+      'currentBand': 0.0,
+      'aiCredits': <String, dynamic>{
+        'used': 0,
+        'limit': defaultCreditLimit,
+        'resetAt': now.add(const Duration(days: 30)).toIso8601String(),
+      },
+      'privacyConsent': <String, dynamic>{
+        'voiceRetention': voiceRetention,
+        'campusAnalytics': campusAnalytics,
+        'updatedAt': now.toIso8601String(),
+      },
+      'createdAt': now.toIso8601String(),
+    };
+    _users.add(doc);
+    return _cloneMap(doc);
+  }
+
+  @override
   Future<PaginatedResult<Map<String, dynamic>>> listDrills({
     String? section,
     String? type,
@@ -326,17 +488,9 @@ class InMemoryToeflRepository implements ToeflRepository {
     final pageItems = start >= total
         ? <Map<String, dynamic>>[]
         : filtered.skip(start).take(limit).map((d) {
-            final qIds = (d['questionIds'] as List?) ?? const <Object>[];
-            return <String, dynamic>{
-              'id': d['_id'],
-              'title': d['title'],
-              'type': d['type'],
-              'section': d['section'],
-              'estimatedMinutes': d['estimatedMinutes'],
-              'questionCount': qIds.length,
-              'isOfflineReady': d['isOfflineReady'] == true,
-              'status': d['status'],
-            };
+            final formatted = _formatDrill(d);
+            formatted.remove('updatedAt');
+            return formatted;
           }).toList();
 
     return PaginatedResult<Map<String, dynamic>>(
@@ -345,6 +499,128 @@ class InMemoryToeflRepository implements ToeflRepository {
       limit: limit,
       total: total,
     );
+  }
+
+  Map<String, dynamic> _formatDrill(Map<String, dynamic> d) {
+    final qIds = ((d['questionIds'] as List?) ?? const <Object>[])
+        .map((e) => e.toString())
+        .toList();
+    return <String, dynamic>{
+      'id': d['_id'],
+      'title': d['title'],
+      'type': d['type'],
+      'section': d['section'],
+      'estimatedMinutes': d['estimatedMinutes'],
+      'questionIds': qIds,
+      'questionCount': qIds.length,
+      'isOfflineReady': d['isOfflineReady'] == true,
+      'status': d['status'],
+      'updatedAt': d['updatedAt'],
+    };
+  }
+
+  @override
+  Future<PaginatedResult<Map<String, dynamic>>> listAdminDrills({
+    String? section,
+    int page = 1,
+    int limit = 20,
+  }) async {
+    final filtered = _drills.where((d) {
+      if (d['status'] == ContentStatus.archived) return false;
+      if (section != null && section.isNotEmpty && d['section'] != section) {
+        return false;
+      }
+      return true;
+    }).toList();
+
+    final total = filtered.length;
+    final start = (page - 1) * limit;
+    final items = start >= total
+        ? <Map<String, dynamic>>[]
+        : filtered.skip(start).take(limit).map(_formatDrill).toList();
+
+    return PaginatedResult<Map<String, dynamic>>(
+      items: items,
+      page: page,
+      limit: limit,
+      total: total,
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>> createDrill(Map<String, dynamic> payload) async {
+    final id = ObjectId().oid;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final qIds = ((payload['questionIds'] as List?) ?? const <Object>[])
+        .map((e) => e.toString())
+        .toList();
+    final doc = <String, dynamic>{
+      '_id': id,
+      'title': payload['title'],
+      'type': payload['type'],
+      'section': payload['section'],
+      'estimatedMinutes': (payload['estimatedMinutes'] as num).toInt(),
+      'questionIds': qIds,
+      'isOfflineReady': payload['isOfflineReady'] == true,
+      'status': payload['status'] ?? ContentStatus.published,
+      'updatedAt': nowIso,
+    };
+    _drills.add(doc);
+    return _formatDrill(doc);
+  }
+
+  @override
+  Future<Map<String, dynamic>?> updateDrill(
+    String id,
+    Map<String, dynamic> patch,
+  ) async {
+    for (final d in _drills) {
+      if (d['_id'] == id) {
+        const editableFields = <String>{
+          'title',
+          'type',
+          'section',
+          'estimatedMinutes',
+          'questionIds',
+          'isOfflineReady',
+          'status',
+        };
+        for (final entry in patch.entries) {
+          if (!editableFields.contains(entry.key)) continue;
+          if (entry.key == 'estimatedMinutes' && entry.value is num) {
+            d['estimatedMinutes'] = (entry.value as num).toInt();
+          } else if (entry.key == 'questionIds' && entry.value is List) {
+            d['questionIds'] = (entry.value as List)
+                .map((e) => e.toString())
+                .toList();
+          } else if (entry.key == 'isOfflineReady') {
+            d['isOfflineReady'] = entry.value == true;
+          } else {
+            d[entry.key] = entry.value;
+          }
+        }
+        d['updatedAt'] = DateTime.now().toUtc().toIso8601String();
+        return _formatDrill(d);
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> archiveDrill(String id) async {
+    for (final d in _drills) {
+      if (d['_id'] == id) {
+        final nowIso = DateTime.now().toUtc().toIso8601String();
+        d['status'] = ContentStatus.archived;
+        d['updatedAt'] = nowIso;
+        return <String, dynamic>{
+          'id': d['_id'],
+          'status': ContentStatus.archived,
+          'updatedAt': nowIso,
+        };
+      }
+    }
+    return null;
   }
 
   @override
@@ -823,6 +1099,242 @@ class InMemoryToeflRepository implements ToeflRepository {
     }).toList();
   }
 
+  Map<String, dynamic> _bandConfig = _defaultBandConfig();
+
+  @override
+  Future<PaginatedResult<Map<String, dynamic>>> listAdminUsers({
+    String? role,
+    String? cohortId,
+    String? search,
+    int page = 1,
+    int limit = 20,
+  }) async {
+    final q = search?.trim().toLowerCase() ?? '';
+    final filtered = _users.where((u) {
+      if (role != null && role.isNotEmpty && u['role'] != role) return false;
+      if (cohortId != null && cohortId.isNotEmpty && u['cohortId'] != cohortId) {
+        return false;
+      }
+      if (q.isNotEmpty) {
+        final name = (u['name'] as String? ?? '').toLowerCase();
+        final email = (u['email'] as String? ?? '').toLowerCase();
+        if (!name.contains(q) && !email.contains(q)) return false;
+      }
+      return true;
+    }).toList();
+
+    final start = (page - 1) * limit;
+    final items = start >= filtered.length
+        ? <Map<String, dynamic>>[]
+        : filtered
+            .sublist(start, min(filtered.length, start + limit))
+            .map(_formatAdminUser)
+            .toList();
+    return PaginatedResult(
+      items: items,
+      page: page,
+      limit: limit,
+      total: filtered.length,
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>> createUserByAdmin(Map<String, dynamic> data) async {
+    final email = (data['email'] as String).trim().toLowerCase();
+    if (_users.any((u) => (u['email'] as String?)?.toLowerCase() == email)) {
+      throw const RegistrationException(
+        statusCode: 409,
+        code: 'CONFLICT',
+        message: 'Email is already registered.',
+      );
+    }
+    final now = DateTime.now().toUtc();
+    final id = ObjectId().oid;
+    final limit = (data['aiCreditLimit'] as num?)?.toInt() ?? 25;
+    final doc = <String, dynamic>{
+      '_id': id,
+      'name': (data['name'] as String).trim(),
+      'email': email,
+      'passwordHash': data['passwordHash'],
+      'role': data['role'] ?? UserRoles.student,
+      'cohortId': data['cohortId'],
+      'targetBand': (data['targetBand'] as num?)?.toDouble() ?? 5.5,
+      'currentBand': (data['currentBand'] as num?)?.toDouble() ?? 0.0,
+      'aiCredits': <String, dynamic>{
+        'used': 0,
+        'limit': limit,
+        'resetAt': now.add(const Duration(days: 30)).toIso8601String(),
+      },
+      'privacyConsent': <String, dynamic>{
+        'voiceRetention': true,
+        'campusAnalytics': true,
+        'updatedAt': now.toIso8601String(),
+      },
+      'createdAt': now.toIso8601String(),
+    };
+    _users.add(doc);
+    return _formatAdminUser(doc);
+  }
+
+  @override
+  Future<Map<String, dynamic>?> updateUserByAdmin(
+    String id,
+    Map<String, dynamic> patch,
+  ) async {
+    for (final u in _users) {
+      if (u['_id'] == id) {
+        if (patch.containsKey('name')) u['name'] = patch['name'];
+        if (patch.containsKey('role')) u['role'] = patch['role'];
+        if (patch.containsKey('cohortId')) u['cohortId'] = patch['cohortId'];
+        if (patch.containsKey('passwordHash')) {
+          u['passwordHash'] = patch['passwordHash'];
+        }
+        if (patch.containsKey('targetBand')) {
+          u['targetBand'] = (patch['targetBand'] as num).toDouble();
+        }
+        final credits =
+            (u['aiCredits'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+        if (patch.containsKey('aiCreditLimit')) {
+          credits['limit'] = (patch['aiCreditLimit'] as num).toInt();
+        }
+        if (patch['resetAiCredits'] == true) {
+          credits['used'] = 0;
+        }
+        u['aiCredits'] = credits;
+        return _formatAdminUser(u);
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<bool> deleteUserByAdmin(String id) async {
+    final before = _users.length;
+    _users.removeWhere((u) => u['_id'] == id);
+    return _users.length < before;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> listAdminCohorts() async {
+    return _cohorts.map((c) {
+      final cohortId = c['_id'] as String;
+      final enrolled = _users
+          .where(
+            (u) => u['role'] == UserRoles.student && u['cohortId'] == cohortId,
+          )
+          .length;
+      return _formatAdminCohort(c, enrolled);
+    }).toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>> createCohort(Map<String, dynamic> data) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    final id = ObjectId().oid;
+    final doc = <String, dynamic>{
+      '_id': id,
+      'name': (data['name'] as String).trim(),
+      'institution': (data['institution'] as String?)?.trim() ?? 'UPT Bahasa',
+      'semester': (data['semester'] as String?)?.trim() ?? '2026/2027-1',
+      'lecturerIds': data['lecturerIds'] ?? <String>[],
+      'seatLimit': (data['seatLimit'] as num?)?.toInt() ?? 50,
+      'defaultAiCreditLimit':
+          (data['defaultAiCreditLimit'] as num?)?.toInt() ?? 25,
+      'status': data['status'] ?? 'active',
+      'createdAt': now,
+    };
+    _cohorts.add(doc);
+    return _formatAdminCohort(doc, 0);
+  }
+
+  @override
+  Future<Map<String, dynamic>?> updateCohort(
+    String id,
+    Map<String, dynamic> patch,
+  ) async {
+    for (final c in _cohorts) {
+      if (c['_id'] == id) {
+        for (final k in const [
+          'name',
+          'institution',
+          'semester',
+          'lecturerIds',
+          'seatLimit',
+          'defaultAiCreditLimit',
+          'status',
+        ]) {
+          if (patch.containsKey(k)) c[k] = patch[k];
+        }
+        final enrolled = _users
+            .where((u) => u['role'] == UserRoles.student && u['cohortId'] == id)
+            .length;
+        return _formatAdminCohort(c, enrolled);
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> archiveCohort(String id) {
+    return updateCohort(id, <String, dynamic>{'status': 'archived'});
+  }
+
+  @override
+  Future<Map<String, dynamic>> getBandConfig() async => _cloneMap(_bandConfig);
+
+  @override
+  Future<Map<String, dynamic>> updateBandConfig(Map<String, dynamic> data) async {
+    _bandConfig = <String, dynamic>{
+      'objectiveStep':
+          (data['objectiveStep'] as num?)?.toDouble() ??
+          (_bandConfig['objectiveStep'] as num).toDouble(),
+      'aiBlendWeight':
+          (data['aiBlendWeight'] as num?)?.toDouble() ??
+          (_bandConfig['aiBlendWeight'] as num).toDouble(),
+      'levels': data['levels'] ?? _bandConfig['levels'],
+      'updatedAt': DateTime.now().toUtc().toIso8601String(),
+    };
+    return _cloneMap(_bandConfig);
+  }
+
+  Map<String, dynamic> _formatAdminUser(Map<String, dynamic> u) {
+    final credits =
+        u['aiCredits'] as Map<String, dynamic>? ?? const <String, dynamic>{};
+    return <String, dynamic>{
+      'id': u['_id'],
+      'name': u['name'],
+      'email': u['email'],
+      'role': u['role'],
+      'cohortId': u['cohortId'],
+      'targetBand': (u['targetBand'] as num?)?.toDouble() ?? 5.5,
+      'currentBand': (u['currentBand'] as num?)?.toDouble() ?? 0.0,
+      'aiCreditsUsed': (credits['used'] as num?)?.toInt() ?? 0,
+      'aiCreditsLimit': (credits['limit'] as num?)?.toInt() ?? 25,
+      'createdAt': u['createdAt'],
+    };
+  }
+
+  Map<String, dynamic> _formatAdminCohort(
+    Map<String, dynamic> c,
+    int enrolledCount,
+  ) {
+    final seatLimit = (c['seatLimit'] as num?)?.toInt() ?? 50;
+    return <String, dynamic>{
+      'id': c['_id'],
+      'name': c['name'],
+      'institution': c['institution'],
+      'semester': c['semester'],
+      'lecturerIds': (c['lecturerIds'] as List<dynamic>? ?? const <dynamic>[])
+          .map((e) => e.toString())
+          .toList(),
+      'seatLimit': seatLimit,
+      'enrolledCount': enrolledCount,
+      'defaultAiCreditLimit':
+          (c['defaultAiCreditLimit'] as num?)?.toInt() ?? 25,
+      'status': c['status'] ?? 'active',
+    };
+  }
+
   Map<String, dynamic> _formatAdminQuestion(Map<String, dynamic> q) =>
       <String, dynamic>{
         'id': q['_id'],
@@ -1080,6 +1592,113 @@ class MongoToeflRepository implements ToeflRepository {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> listPublicCohorts() async {
+    final cohortDocs = await _db
+        .collection(MongoCollections.cohorts)
+        .find(where.eq('status', 'active'))
+        .toList();
+    final result = <Map<String, dynamic>>[];
+    for (final raw in cohortDocs) {
+      final c = _normalizeDoc(raw);
+      final cohortOid = raw['_id'] as ObjectId;
+      final enrolledCount = await _db
+          .collection(MongoCollections.users)
+          .count(where.eq('role', UserRoles.student).eq('cohortId', cohortOid));
+      final seatLimit = (c['seatLimit'] as num?)?.toInt() ?? 50;
+      result.add(<String, dynamic>{
+        'id': c['_id'],
+        'name': c['name'],
+        'institution': c['institution'],
+        'semester': c['semester'],
+        'seatLimit': seatLimit,
+        'enrolledCount': enrolledCount,
+        'availableSeats': max(0, seatLimit - enrolledCount),
+      });
+    }
+    return result;
+  }
+
+  @override
+  Future<Map<String, dynamic>> registerStudent({
+    required String name,
+    required String email,
+    required String passwordHash,
+    required String cohortId,
+    required double targetBand,
+    required bool voiceRetention,
+    required bool campusAnalytics,
+  }) async {
+    final normalizedEmail = email.trim().toLowerCase();
+    final existing = await findUserByEmail(normalizedEmail);
+    if (existing != null) {
+      throw const RegistrationException(
+        statusCode: 409,
+        code: 'CONFLICT',
+        message: 'Email is already registered.',
+      );
+    }
+
+    final cohortOid = _tryOid(cohortId);
+    if (cohortOid == null) {
+      throw const RegistrationException(
+        statusCode: 404,
+        code: 'NOT_FOUND',
+        message: 'Selected cohort was not found.',
+      );
+    }
+    final cohortDoc = await _db
+        .collection(MongoCollections.cohorts)
+        .findOne(where.id(cohortOid));
+    if (cohortDoc == null || cohortDoc['status'] != 'active') {
+      throw const RegistrationException(
+        statusCode: 404,
+        code: 'NOT_FOUND',
+        message: 'Selected cohort was not found or is inactive.',
+      );
+    }
+
+    final seatLimit = (cohortDoc['seatLimit'] as num?)?.toInt() ?? 50;
+    final enrolledCount = await _db
+        .collection(MongoCollections.users)
+        .count(where.eq('role', UserRoles.student).eq('cohortId', cohortOid));
+    if (enrolledCount >= seatLimit) {
+      throw const RegistrationException(
+        statusCode: 409,
+        code: 'CONFLICT',
+        message: 'Selected cohort has reached its seat limit.',
+      );
+    }
+
+    final defaultCreditLimit =
+        (cohortDoc['defaultAiCreditLimit'] as num?)?.toInt() ?? 25;
+    final oid = ObjectId();
+    final now = DateTime.now().toUtc();
+    final doc = <String, dynamic>{
+      '_id': oid,
+      'name': name.trim(),
+      'email': normalizedEmail,
+      'passwordHash': passwordHash,
+      'role': UserRoles.student,
+      'cohortId': cohortOid,
+      'targetBand': targetBand,
+      'currentBand': 0.0,
+      'aiCredits': <String, dynamic>{
+        'used': 0,
+        'limit': defaultCreditLimit,
+        'resetAt': now.add(const Duration(days: 30)),
+      },
+      'privacyConsent': <String, dynamic>{
+        'voiceRetention': voiceRetention,
+        'campusAnalytics': campusAnalytics,
+        'updatedAt': now,
+      },
+      'createdAt': now,
+    };
+    await _db.collection(MongoCollections.users).insertOne(doc);
+    return _normalizeDoc(doc);
+  }
+
+  @override
   Future<PaginatedResult<Map<String, dynamic>>> listDrills({
     String? section,
     String? type,
@@ -1104,18 +1723,9 @@ class MongoToeflRepository implements ToeflRepository {
         .toList();
 
     final items = docs.map((raw) {
-      final d = _normalizeDoc(raw);
-      final qIds = (d['questionIds'] as List?) ?? const <Object>[];
-      return <String, dynamic>{
-        'id': d['_id'],
-        'title': d['title'],
-        'type': d['type'],
-        'section': d['section'],
-        'estimatedMinutes': d['estimatedMinutes'],
-        'questionCount': qIds.length,
-        'isOfflineReady': d['isOfflineReady'] == true,
-        'status': d['status'],
-      };
+      final formatted = _formatDrill(_normalizeDoc(raw));
+      formatted.remove('updatedAt');
+      return formatted;
     }).toList();
 
     return PaginatedResult<Map<String, dynamic>>(
@@ -1124,6 +1734,137 @@ class MongoToeflRepository implements ToeflRepository {
       limit: limit,
       total: total,
     );
+  }
+
+  Map<String, dynamic> _formatDrill(Map<String, dynamic> d) {
+    final qIds = ((d['questionIds'] as List?) ?? const <Object>[])
+        .map((e) => e.toString())
+        .toList();
+    return <String, dynamic>{
+      'id': d['_id'],
+      'title': d['title'],
+      'type': d['type'],
+      'section': d['section'],
+      'estimatedMinutes': d['estimatedMinutes'],
+      'questionIds': qIds,
+      'questionCount': qIds.length,
+      'isOfflineReady': d['isOfflineReady'] == true,
+      'status': d['status'],
+      'updatedAt': d['updatedAt'],
+    };
+  }
+
+  @override
+  Future<PaginatedResult<Map<String, dynamic>>> listAdminDrills({
+    String? section,
+    int page = 1,
+    int limit = 20,
+  }) async {
+    final selector = where.ne('status', ContentStatus.archived);
+    if (section != null && section.isNotEmpty) {
+      selector.eq('section', section);
+    }
+    final col = _db.collection(MongoCollections.drills);
+    final total = await col.count(selector);
+    final docs = await col
+        .find(selector.skip((page - 1) * limit).limit(limit))
+        .toList();
+
+    return PaginatedResult<Map<String, dynamic>>(
+      items: docs.map((raw) => _formatDrill(_normalizeDoc(raw))).toList(),
+      page: page,
+      limit: limit,
+      total: total,
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>> createDrill(Map<String, dynamic> payload) async {
+    final oid = ObjectId();
+    final now = DateTime.now().toUtc();
+    final qIds = ((payload['questionIds'] as List?) ?? const <Object>[])
+        .map((e) => _tryOid(e.toString()) ?? e.toString())
+        .toList();
+    final doc = <String, dynamic>{
+      '_id': oid,
+      'title': payload['title'],
+      'type': payload['type'],
+      'section': payload['section'],
+      'estimatedMinutes': (payload['estimatedMinutes'] as num).toInt(),
+      'questionIds': qIds,
+      'isOfflineReady': payload['isOfflineReady'] == true,
+      'status': payload['status'] ?? ContentStatus.published,
+      'updatedAt': now,
+    };
+    await _db.collection(MongoCollections.drills).insertOne(doc);
+    return _formatDrill(_normalizeDoc(doc));
+  }
+
+  @override
+  Future<Map<String, dynamic>?> updateDrill(
+    String id,
+    Map<String, dynamic> patch,
+  ) async {
+    final oid = _tryOid(id);
+    if (oid == null) return null;
+    final modifier = modify.set('updatedAt', DateTime.now().toUtc());
+    const editableFields = <String>{
+      'title',
+      'type',
+      'section',
+      'estimatedMinutes',
+      'questionIds',
+      'isOfflineReady',
+      'status',
+    };
+    for (final entry in patch.entries) {
+      if (!editableFields.contains(entry.key)) continue;
+      if (entry.key == 'estimatedMinutes' && entry.value is num) {
+        modifier.set('estimatedMinutes', (entry.value as num).toInt());
+      } else if (entry.key == 'questionIds' && entry.value is List) {
+        modifier.set(
+          'questionIds',
+          (entry.value as List)
+              .map((e) => _tryOid(e.toString()) ?? e.toString())
+              .toList(),
+        );
+      } else if (entry.key == 'isOfflineReady') {
+        modifier.set('isOfflineReady', entry.value == true);
+      } else {
+        modifier.set(entry.key, entry.value);
+      }
+    }
+    final updated = await _db
+        .collection(MongoCollections.drills)
+        .findAndModify(
+          query: <String, dynamic>{'_id': oid},
+          update: modifier.map,
+          returnNew: true,
+        );
+    return updated == null ? null : _formatDrill(_normalizeDoc(updated));
+  }
+
+  @override
+  Future<Map<String, dynamic>?> archiveDrill(String id) async {
+    final oid = _tryOid(id);
+    if (oid == null) return null;
+    final now = DateTime.now().toUtc();
+    final updated = await _db
+        .collection(MongoCollections.drills)
+        .findAndModify(
+          query: <String, dynamic>{'_id': oid},
+          update: modify
+              .set('status', ContentStatus.archived)
+              .set('updatedAt', now)
+              .map,
+          returnNew: true,
+        );
+    if (updated == null) return null;
+    return <String, dynamic>{
+      'id': oid.oid,
+      'status': ContentStatus.archived,
+      'updatedAt': now.toIso8601String(),
+    };
   }
 
   @override
@@ -1657,6 +2398,276 @@ class MongoToeflRepository implements ToeflRepository {
     }).toList();
   }
 
+  @override
+  Future<PaginatedResult<Map<String, dynamic>>> listAdminUsers({
+    String? role,
+    String? cohortId,
+    String? search,
+    int page = 1,
+    int limit = 20,
+  }) async {
+    final selector = where;
+    if (role != null && role.isNotEmpty) selector.eq('role', role);
+    if (cohortId != null && cohortId.isNotEmpty) {
+      final cOid = _tryOid(cohortId);
+      if (cOid != null) selector.eq('cohortId', cOid);
+    }
+    if (search != null && search.trim().isNotEmpty) {
+      final pattern = RegExp.escape(search.trim());
+      selector.match('name', pattern, caseInsensitive: true);
+    }
+    final col = _db.collection(MongoCollections.users);
+    final total = await col.count(selector);
+    final docs = await col
+        .find(selector.skip((page - 1) * limit).limit(limit))
+        .toList();
+    return PaginatedResult(
+      items: docs.map((d) => _formatAdminUser(_normalizeDoc(d))).toList(),
+      page: page,
+      limit: limit,
+      total: total,
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>> createUserByAdmin(Map<String, dynamic> data) async {
+    final email = (data['email'] as String).trim().toLowerCase();
+    final existing = await findUserByEmail(email);
+    if (existing != null) {
+      throw const RegistrationException(
+        statusCode: 409,
+        code: 'CONFLICT',
+        message: 'Email is already registered.',
+      );
+    }
+    final oid = ObjectId();
+    final now = DateTime.now().toUtc();
+    final limit = (data['aiCreditLimit'] as num?)?.toInt() ?? 25;
+    final doc = <String, dynamic>{
+      '_id': oid,
+      'name': (data['name'] as String).trim(),
+      'email': email,
+      'passwordHash': data['passwordHash'],
+      'role': data['role'] ?? UserRoles.student,
+      'cohortId': _tryOid(data['cohortId'] as String?),
+      'targetBand': (data['targetBand'] as num?)?.toDouble() ?? 5.5,
+      'currentBand': (data['currentBand'] as num?)?.toDouble() ?? 0.0,
+      'aiCredits': <String, dynamic>{
+        'used': 0,
+        'limit': limit,
+        'resetAt': now.add(const Duration(days: 30)),
+      },
+      'privacyConsent': <String, dynamic>{
+        'voiceRetention': true,
+        'campusAnalytics': true,
+        'updatedAt': now,
+      },
+      'createdAt': now,
+    };
+    await _db.collection(MongoCollections.users).insertOne(doc);
+    return _formatAdminUser(_normalizeDoc(doc));
+  }
+
+  @override
+  Future<Map<String, dynamic>?> updateUserByAdmin(
+    String id,
+    Map<String, dynamic> patch,
+  ) async {
+    final oid = _tryOid(id);
+    if (oid == null) return null;
+    final setMap = <String, dynamic>{};
+    if (patch.containsKey('name')) setMap['name'] = patch['name'];
+    if (patch.containsKey('role')) setMap['role'] = patch['role'];
+    if (patch.containsKey('cohortId')) {
+      setMap['cohortId'] = _tryOid(patch['cohortId'] as String?);
+    }
+    if (patch.containsKey('passwordHash')) {
+      setMap['passwordHash'] = patch['passwordHash'];
+    }
+    if (patch.containsKey('targetBand')) {
+      setMap['targetBand'] = (patch['targetBand'] as num).toDouble();
+    }
+    if (patch.containsKey('aiCreditLimit')) {
+      setMap['aiCredits.limit'] = (patch['aiCreditLimit'] as num).toInt();
+    }
+    if (patch['resetAiCredits'] == true) {
+      setMap['aiCredits.used'] = 0;
+    }
+    if (setMap.isEmpty) {
+      final existing = await findUserById(id);
+      return existing == null ? null : _formatAdminUser(existing);
+    }
+    final updated = await _db.collection(MongoCollections.users).findAndModify(
+          query: <String, dynamic>{'_id': oid},
+          update: <String, dynamic>{r'$set': setMap},
+          returnNew: true,
+        );
+    return updated == null ? null : _formatAdminUser(_normalizeDoc(updated));
+  }
+
+  @override
+  Future<bool> deleteUserByAdmin(String id) async {
+    final oid = _tryOid(id);
+    if (oid == null) return false;
+    final res = await _db
+        .collection(MongoCollections.users)
+        .deleteOne(where.id(oid));
+    return res.nRemoved > 0;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> listAdminCohorts() async {
+    final docs = await _db.collection(MongoCollections.cohorts).find().toList();
+    final result = <Map<String, dynamic>>[];
+    for (final raw in docs) {
+      final c = _normalizeDoc(raw);
+      final cOid = raw['_id'] as ObjectId;
+      final enrolled = await _db
+          .collection(MongoCollections.users)
+          .count(where.eq('role', UserRoles.student).eq('cohortId', cOid));
+      result.add(_formatAdminCohort(c, enrolled));
+    }
+    return result;
+  }
+
+  @override
+  Future<Map<String, dynamic>> createCohort(Map<String, dynamic> data) async {
+    final oid = ObjectId();
+    final now = DateTime.now().toUtc();
+    final lecturerOids = (data['lecturerIds'] as List? ?? const [])
+        .map((e) => _tryOid(e.toString()))
+        .whereType<ObjectId>()
+        .toList();
+    final doc = <String, dynamic>{
+      '_id': oid,
+      'name': (data['name'] as String).trim(),
+      'institution': (data['institution'] as String?)?.trim() ?? 'UPT Bahasa',
+      'semester': (data['semester'] as String?)?.trim() ?? '2026/2027-1',
+      'lecturerIds': lecturerOids,
+      'seatLimit': (data['seatLimit'] as num?)?.toInt() ?? 50,
+      'defaultAiCreditLimit':
+          (data['defaultAiCreditLimit'] as num?)?.toInt() ?? 25,
+      'status': data['status'] ?? 'active',
+      'createdAt': now,
+    };
+    await _db.collection(MongoCollections.cohorts).insertOne(doc);
+    return _formatAdminCohort(_normalizeDoc(doc), 0);
+  }
+
+  @override
+  Future<Map<String, dynamic>?> updateCohort(
+    String id,
+    Map<String, dynamic> patch,
+  ) async {
+    final oid = _tryOid(id);
+    if (oid == null) return null;
+    final setMap = <String, dynamic>{};
+    for (final k in const [
+      'name',
+      'institution',
+      'semester',
+      'seatLimit',
+      'defaultAiCreditLimit',
+      'status',
+    ]) {
+      if (patch.containsKey(k)) setMap[k] = patch[k];
+    }
+    if (patch.containsKey('lecturerIds')) {
+      setMap['lecturerIds'] = (patch['lecturerIds'] as List? ?? const [])
+          .map((e) => _tryOid(e.toString()))
+          .whereType<ObjectId>()
+          .toList();
+    }
+    final updated = await _db.collection(MongoCollections.cohorts).findAndModify(
+          query: <String, dynamic>{'_id': oid},
+          update: <String, dynamic>{r'$set': setMap},
+          returnNew: true,
+        );
+    if (updated == null) return null;
+    final enrolled = await _db
+        .collection(MongoCollections.users)
+        .count(where.eq('role', UserRoles.student).eq('cohortId', oid));
+    return _formatAdminCohort(_normalizeDoc(updated), enrolled);
+  }
+
+  @override
+  Future<Map<String, dynamic>?> archiveCohort(String id) {
+    return updateCohort(id, <String, dynamic>{'status': 'archived'});
+  }
+
+  @override
+  Future<Map<String, dynamic>> getBandConfig() async {
+    final doc = await _db
+        .collection(MongoCollections.bandConfigs)
+        .findOne(where.eq('key', 'default'));
+    if (doc == null) return _defaultBandConfig();
+    final norm = _normalizeDoc(doc);
+    norm.remove('_id');
+    return norm;
+  }
+
+  @override
+  Future<Map<String, dynamic>> updateBandConfig(Map<String, dynamic> data) async {
+    final current = await getBandConfig();
+    final next = <String, dynamic>{
+      'key': 'default',
+      'objectiveStep':
+          (data['objectiveStep'] as num?)?.toDouble() ??
+          (current['objectiveStep'] as num).toDouble(),
+      'aiBlendWeight':
+          (data['aiBlendWeight'] as num?)?.toDouble() ??
+          (current['aiBlendWeight'] as num).toDouble(),
+      'levels': data['levels'] ?? current['levels'],
+      'updatedAt': DateTime.now().toUtc(),
+    };
+    await _db.collection(MongoCollections.bandConfigs).replaceOne(
+          where.eq('key', 'default'),
+          next,
+          upsert: true,
+        );
+    final norm = _normalizeDoc(next);
+    norm.remove('_id');
+    return norm;
+  }
+
+  Map<String, dynamic> _formatAdminUser(Map<String, dynamic> u) {
+    final credits =
+        u['aiCredits'] as Map<String, dynamic>? ?? const <String, dynamic>{};
+    return <String, dynamic>{
+      'id': u['_id'],
+      'name': u['name'],
+      'email': u['email'],
+      'role': u['role'],
+      'cohortId': u['cohortId'],
+      'targetBand': (u['targetBand'] as num?)?.toDouble() ?? 5.5,
+      'currentBand': (u['currentBand'] as num?)?.toDouble() ?? 0.0,
+      'aiCreditsUsed': (credits['used'] as num?)?.toInt() ?? 0,
+      'aiCreditsLimit': (credits['limit'] as num?)?.toInt() ?? 25,
+      'createdAt': u['createdAt'],
+    };
+  }
+
+  Map<String, dynamic> _formatAdminCohort(
+    Map<String, dynamic> c,
+    int enrolledCount,
+  ) {
+    final seatLimit = (c['seatLimit'] as num?)?.toInt() ?? 50;
+    return <String, dynamic>{
+      'id': c['_id'],
+      'name': c['name'],
+      'institution': c['institution'],
+      'semester': c['semester'],
+      'lecturerIds': (c['lecturerIds'] as List<dynamic>? ?? const <dynamic>[])
+          .map((e) => e.toString())
+          .toList(),
+      'seatLimit': seatLimit,
+      'enrolledCount': enrolledCount,
+      'defaultAiCreditLimit':
+          (c['defaultAiCreditLimit'] as num?)?.toInt() ?? 25,
+      'status': c['status'] ?? 'active',
+    };
+  }
+
   Map<String, dynamic> _formatAdminQuestion(Map<String, dynamic> q) =>
       <String, dynamic>{
         'id': q['_id'],
@@ -1675,3 +2686,47 @@ class MongoToeflRepository implements ToeflRepository {
         'updatedAt': q['updatedAt'],
       };
 }
+
+Map<String, dynamic> _defaultBandConfig() => <String, dynamic>{
+      'objectiveStep': 0.1,
+      'aiBlendWeight': 0.3,
+      'levels': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'band': 1.0,
+          'cefr': 'A1',
+          'label': 'Basic',
+          'description': 'Pemahaman kosakata dan kalimat dasar.',
+        },
+        <String, dynamic>{
+          'band': 2.0,
+          'cefr': 'A2',
+          'label': 'Elementary',
+          'description': 'Memahami informasi sederhana sehari-hari.',
+        },
+        <String, dynamic>{
+          'band': 3.0,
+          'cefr': 'B1',
+          'label': 'Intermediate',
+          'description': 'Memahami ide utama bacaan dan percakapan akademik.',
+        },
+        <String, dynamic>{
+          'band': 4.0,
+          'cefr': 'B2',
+          'label': 'Upper-Intermediate',
+          'description': 'Mampu meringkas argumen dan menulis email akademik.',
+        },
+        <String, dynamic>{
+          'band': 5.0,
+          'cefr': 'C1',
+          'label': 'Advanced',
+          'description': 'Fasih dalam konteks akademik kompleks dan presisi.',
+        },
+        <String, dynamic>{
+          'band': 6.0,
+          'cefr': 'C1–C2',
+          'label': 'Proficient',
+          'description': 'Penguasaan bahasa Inggris akademik penuh.',
+        },
+      ],
+      'updatedAt': DateTime.now().toUtc().toIso8601String(),
+    };

@@ -133,6 +133,29 @@ class HomeScreen extends ConsumerWidget {
                   ),
                 ],
               ),
+              const SizedBox(height: AppSpacing.md),
+              MetricCard(
+                title: 'App & Band Guide',
+                meta: 'Scoring method & section instructions',
+                leading: Container(
+                  width: AppSizes.playButtonSize,
+                  height: AppSizes.playButtonSize,
+                  decoration: BoxDecoration(
+                    color: AppColors.primaryTealSoft,
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
+                  ),
+                  child: const Icon(
+                    Icons.menu_book_rounded,
+                    color: AppColors.primaryTealDark,
+                    size: AppSizes.iconLg,
+                  ),
+                ),
+                trailing: const BandBadge(
+                  label: 'Guide',
+                  tone: BandBadgeTone.teal,
+                ),
+                onTap: () => showInstructionGuideModal(context),
+              ),
               const SizedBox(height: AppSpacing.sm),
               if (drillsAsync.hasError)
                 FeedbackBanner(

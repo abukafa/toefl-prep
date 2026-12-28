@@ -102,6 +102,66 @@ class ApiClient {
   final OfflineCacheService _cache;
   final void Function()? onUnauthorized;
 
+  Future<List<PublicCohortOption>> fetchPublicCohorts() async {
+    try {
+      final response = await _dio.get<Map<String, dynamic>>('/cohorts/public');
+      final data = response.data?['data'] as List<dynamic>?;
+      if (data == null) {
+        throw const ApiException(
+          code: 'INVALID_RESPONSE',
+          message: 'Invalid cohorts response from server.',
+        );
+      }
+      return data
+          .map((e) => PublicCohortOption.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  /// Registers a new student via `POST /auth/register` and persists JWT.
+  Future<String> register({
+    required String name,
+    required String email,
+    required String password,
+    required String cohortId,
+    required double targetBand,
+    required bool voiceRetention,
+    required bool campusAnalytics,
+  }) async {
+    try {
+      final response = await _dio.post<Map<String, dynamic>>(
+        '/auth/register',
+        data: {
+          'name': name.trim(),
+          'email': email.trim(),
+          'password': password,
+          'cohortId': cohortId,
+          'targetBand': targetBand,
+          'privacyConsent': {
+            'voiceRetention': voiceRetention,
+            'campusAnalytics': campusAnalytics,
+          },
+        },
+      );
+      final data = response.data?['data'] as Map<String, dynamic>?;
+      final token = data?['accessToken'] as String?;
+      if (token == null || token.isEmpty) {
+        throw const ApiException(
+          code: 'INVALID_RESPONSE',
+          message: 'Server did not return an access token.',
+        );
+      }
+      await _cache.setAuthToken(token);
+      await _cache.setAuthEmail(email.trim());
+      await _cache.setAuthRole('student');
+      return token;
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
   /// Authenticates against `POST /auth/login` and persists the JWT token.
   Future<String> login({
     required String email,
@@ -501,6 +561,73 @@ class ApiClient {
     }
   }
 
+  Future<List<DrillPack>> fetchAdminDrills() async {
+    try {
+      final response = await _dio.get<Map<String, dynamic>>('/admin/drills');
+      final data = response.data?['data'] as List<dynamic>?;
+      if (data == null) {
+        throw const ApiException(
+          code: 'INVALID_RESPONSE',
+          message: 'Invalid admin drills response.',
+        );
+      }
+      return data
+          .map((e) => DrillPack.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  Future<DrillPack> createAdminDrill(Map<String, dynamic> payload) async {
+    try {
+      final response = await _dio.post<Map<String, dynamic>>(
+        '/admin/drills',
+        data: payload,
+      );
+      final data = response.data?['data'] as Map<String, dynamic>?;
+      if (data == null) {
+        throw const ApiException(
+          code: 'INVALID_RESPONSE',
+          message: 'Invalid create drill response.',
+        );
+      }
+      return DrillPack.fromJson(data);
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  Future<DrillPack> updateAdminDrill(
+    String id,
+    Map<String, dynamic> payload,
+  ) async {
+    try {
+      final response = await _dio.patch<Map<String, dynamic>>(
+        '/admin/drills/$id',
+        data: payload,
+      );
+      final data = response.data?['data'] as Map<String, dynamic>?;
+      if (data == null) {
+        throw const ApiException(
+          code: 'INVALID_RESPONSE',
+          message: 'Invalid update drill response.',
+        );
+      }
+      return DrillPack.fromJson(data);
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  Future<void> archiveAdminDrill(String id) async {
+    try {
+      await _dio.delete<Map<String, dynamic>>('/admin/drills/$id');
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
   Future<String> exportCohortCsv(String cohortId) async {
     try {
       final response = await _dio.get<String>(
@@ -509,6 +636,148 @@ class ApiClient {
         options: Options(responseType: ResponseType.plain),
       );
       return response.data ?? '';
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  Future<List<AdminUserItem>> fetchAdminUsers({
+    String? role,
+    String? search,
+  }) async {
+    try {
+      final response = await _dio.get<Map<String, dynamic>>(
+        '/admin/users',
+        queryParameters: {
+          if (role != null && role != 'all') 'role': role,
+          if (search != null && search.trim().isNotEmpty)
+            'search': search.trim(),
+          'limit': 50,
+        },
+      );
+      final data = response.data?['data'] as List<dynamic>? ?? const [];
+      return data
+          .map((e) => AdminUserItem.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  Future<AdminUserItem> createAdminUser(Map<String, dynamic> payload) async {
+    try {
+      final response = await _dio.post<Map<String, dynamic>>(
+        '/admin/users',
+        data: payload,
+      );
+      return AdminUserItem.fromJson(
+        response.data!['data'] as Map<String, dynamic>,
+      );
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  Future<AdminUserItem> updateAdminUser(
+    String id,
+    Map<String, dynamic> payload,
+  ) async {
+    try {
+      final response = await _dio.patch<Map<String, dynamic>>(
+        '/admin/users/$id',
+        data: payload,
+      );
+      return AdminUserItem.fromJson(
+        response.data!['data'] as Map<String, dynamic>,
+      );
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  Future<void> deleteAdminUser(String id) async {
+    try {
+      await _dio.delete<Map<String, dynamic>>('/admin/users/$id');
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  Future<List<AdminCohortItem>> fetchAdminCohorts() async {
+    try {
+      final response = await _dio.get<Map<String, dynamic>>('/admin/cohorts');
+      final data = response.data?['data'] as List<dynamic>? ?? const [];
+      return data
+          .map((e) => AdminCohortItem.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  Future<AdminCohortItem> createAdminCohort(
+    Map<String, dynamic> payload,
+  ) async {
+    try {
+      final response = await _dio.post<Map<String, dynamic>>(
+        '/admin/cohorts',
+        data: payload,
+      );
+      return AdminCohortItem.fromJson(
+        response.data!['data'] as Map<String, dynamic>,
+      );
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  Future<AdminCohortItem> updateAdminCohort(
+    String id,
+    Map<String, dynamic> payload,
+  ) async {
+    try {
+      final response = await _dio.patch<Map<String, dynamic>>(
+        '/admin/cohorts/$id',
+        data: payload,
+      );
+      return AdminCohortItem.fromJson(
+        response.data!['data'] as Map<String, dynamic>,
+      );
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  Future<void> archiveAdminCohort(String id) async {
+    try {
+      await _dio.delete<Map<String, dynamic>>('/admin/cohorts/$id');
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  Future<BandConfigModel> fetchBandConfig() async {
+    try {
+      final response = await _dio.get<Map<String, dynamic>>(
+        '/admin/band-config',
+      );
+      return BandConfigModel.fromJson(
+        response.data!['data'] as Map<String, dynamic>,
+      );
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  Future<BandConfigModel> updateBandConfig(Map<String, dynamic> payload) async {
+    try {
+      final response = await _dio.patch<Map<String, dynamic>>(
+        '/admin/band-config',
+        data: payload,
+      );
+      return BandConfigModel.fromJson(
+        response.data!['data'] as Map<String, dynamic>,
+      );
     } on DioException catch (e) {
       throw ApiException.fromDio(e);
     }

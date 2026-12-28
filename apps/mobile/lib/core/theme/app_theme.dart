@@ -170,6 +170,25 @@ abstract final class AppTheme {
           ),
         ),
       ),
+      chipTheme: ChipThemeData(
+        backgroundColor: AppColors.cardWhite,
+        selectedColor: AppColors.primaryTealSoft,
+        checkmarkColor: AppColors.primaryTealDark,
+        side: WidgetStateBorderSide.resolveWith(
+          (states) => BorderSide(
+            color: states.contains(WidgetState.selected)
+                ? AppColors.primaryTeal
+                : AppColors.borderSubtle,
+          ),
+        ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+        ),
+        labelStyle: textTheme.labelMedium?.copyWith(color: AppColors.textMuted),
+        secondaryLabelStyle: textTheme.labelMedium?.copyWith(
+          color: AppColors.primaryTealDark,
+        ),
+      ),
     );
   }
 }

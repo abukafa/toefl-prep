@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers/app_providers.dart';
@@ -215,7 +216,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           leadingIcon: Icons.login_rounded,
                           onPressed: authState.isLoading ? null : _submit,
                         ),
-                        const SizedBox(height: AppSpacing.md),
+                        const SizedBox(height: AppSpacing.sm),
+                        Center(
+                          child: TextButton(
+                            onPressed: () => context.go('/register'),
+                            child: const Text("Don't have an account? Register"),
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
                         Center(
                           child: InkWell(
                             onTap: _openSemangkamedia,
