@@ -19,7 +19,24 @@ class CohortScreen extends ConsumerWidget {
     return SafeArea(
       child: analyticsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (_, __) => const Center(child: Text('Unable to load analytics')),
+        error: (err, _) => Padding(
+          padding: const EdgeInsets.all(AppSpacing.xl),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              FeedbackBanner(
+                title: 'Unable to load analytics',
+                reason: err.toString(),
+                tone: FeedbackTone.error,
+              ),
+              const SizedBox(height: AppSpacing.md),
+              PrimaryCtaButton(
+                label: 'Retry',
+                onPressed: () => ref.invalidate(cohortAnalyticsProvider),
+              ),
+            ],
+          ),
+        ),
         data: (analytics) {
           final voiceConsent = profile?.voiceRetentionConsent ?? true;
 
@@ -100,11 +117,18 @@ class CohortScreen extends ConsumerWidget {
                     SizedBox(
                       height: 132,
                       width: double.infinity,
-                      child: CustomPaint(
-                        painter: _BandTrendChartPainter(
-                          points: analytics.bandTrend,
-                        ),
-                      ),
+                      child: analytics.bandTrend.isEmpty
+                          ? Center(
+                              child: Text(
+                                'No trend data available yet.',
+                                style: textTheme.bodySmall,
+                              ),
+                            )
+                          : CustomPaint(
+                              painter: _BandTrendChartPainter(
+                                points: analytics.bandTrend,
+                              ),
+                            ),
                     ),
                   ],
                 ),
@@ -189,6 +213,16 @@ class CohortScreen extends ConsumerWidget {
                       .read(profileProvider.notifier)
                       .setVoiceRetentionConsent(val),
                 ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              MetricCard(
+                title: 'Sign Out',
+                meta: profile?.email ?? '',
+                trailing: const Icon(
+                  Icons.logout_rounded,
+                  color: AppColors.errorCoral,
+                ),
+                onTap: () => ref.read(authControllerProvider.notifier).logout(),
               ),
             ],
           );

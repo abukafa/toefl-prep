@@ -20,10 +20,35 @@ class HomeScreen extends ConsumerWidget {
     return SafeArea(
       child: profileAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (_, __) => const Center(child: Text('Unable to load profile')),
+        error: (err, _) => Padding(
+          padding: const EdgeInsets.all(AppSpacing.xl),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              FeedbackBanner(
+                title: 'Unable to load profile',
+                reason: err.toString(),
+                tone: FeedbackTone.error,
+              ),
+              const SizedBox(height: AppSpacing.md),
+              PrimaryCtaButton(
+                label: 'Retry',
+                onPressed: () {
+                  ref.invalidate(profileProvider);
+                  ref.invalidate(drillsProvider('all'));
+                },
+              ),
+            ],
+          ),
+        ),
         data: (profile) {
-          final nextUpDrills = (drillsAsync.value ?? const [])
-              .where((d) => d.id != 'adaptive_warmup')
+          final allDrills = drillsAsync.value ?? const [];
+          final warmupDrill = allDrills
+                  .where((d) => d.type == 'adaptive_warmup')
+                  .firstOrNull ??
+              allDrills.firstOrNull;
+          final nextUpDrills = allDrills
+              .where((d) => d.id != warmupDrill?.id)
               .take(2)
               .toList();
 
@@ -90,7 +115,9 @@ class HomeScreen extends ConsumerWidget {
                       label: 'Continue',
                       variant: PrimaryCtaVariant.lime,
                       trailingIcon: Icons.arrow_forward_rounded,
-                      onPressed: () => context.push('/drills/adaptive_warmup'),
+                      onPressed: warmupDrill == null
+                          ? null
+                          : () => context.push('/drills/${warmupDrill.id}'),
                     ),
                   ],
                 ),
@@ -107,7 +134,20 @@ class HomeScreen extends ConsumerWidget {
                 ],
               ),
               const SizedBox(height: AppSpacing.sm),
-              for (final drill in nextUpDrills) ...[
+              if (drillsAsync.hasError)
+                FeedbackBanner(
+                  title: 'Unable to load drills',
+                  reason: 'Tap Retry to reload practice modules.',
+                  tone: FeedbackTone.error,
+                )
+              else if (nextUpDrills.isEmpty)
+                const FeedbackBanner(
+                  title: 'No additional drills yet',
+                  reason: 'New practice packs published by admin will appear here.',
+                  tone: FeedbackTone.info,
+                )
+              else
+                for (final drill in nextUpDrills) ...[
                 MetricCard(
                   title: drill.title,
                   meta: drill.metaLabel,

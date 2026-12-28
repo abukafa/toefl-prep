@@ -2,12 +2,13 @@ import 'package:shelf/shelf.dart';
 
 import 'repositories/toefl_repository.dart';
 import 'routes/api_router.dart';
+import 'services/media_storage_service.dart';
 import 'utils/http_response.dart';
 import 'utils/token_service.dart';
 
 const Map<String, String> _corsHeaders = <String, String>{
   'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+  'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
   'access-control-allow-headers': 'Origin, Content-Type, Authorization',
 };
 
@@ -56,12 +57,14 @@ Middleware jsonEnvelopeErrorMiddleware() {
 Handler buildToeflApp({
   required ToeflRepository repository,
   TokenService? tokenService,
+  MediaStorageService? mediaStorageService,
   bool enableRequestLogging = false,
 }) {
   final tokens = tokenService ?? TokenService();
   final apiRouter = ToeflApiRouter(
     repository: repository,
     tokenService: tokens,
+    mediaStorageService: mediaStorageService,
   );
 
   var pipeline = const Pipeline();

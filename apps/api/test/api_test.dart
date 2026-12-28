@@ -328,5 +328,65 @@ void main() {
         greaterThan(0),
       );
     });
+
+    test('POST /api/v1/media/presign, PUT upload, and GET file work end-to-end',
+        () async {
+      final token =
+          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final presignRes = await sendJson(
+        'POST',
+        '/api/v1/media/presign',
+        token: token,
+        body: <String, dynamic>{
+          'extension': 'wav',
+          'contentType': 'audio/wav',
+        },
+      );
+      expect(presignRes['statusCode'], 200);
+      final data = presignRes['body']['data'] as Map<String, dynamic>;
+      expect(data['mode'], 'local');
+      final uploadUrl = data['uploadUrl'] as String;
+      final cdnUrl = data['cdnUrl'] as String;
+
+      final putReq = Request(
+        'PUT',
+        Uri.parse('http://localhost$uploadUrl'),
+        headers: <String, String>{
+          'authorization': 'Bearer $token',
+          'content-type': 'audio/wav',
+        },
+        body: <int>[82, 73, 70, 70],
+      );
+      final putRes = await app(putReq);
+      expect(putRes.statusCode, 200);
+
+      final getReq = Request('GET', Uri.parse('http://localhost$cdnUrl'));
+      final getRes = await app(getReq);
+      expect(getRes.statusCode, 200);
+      expect(getRes.headers['content-type'], 'audio/wav');
+    });
+
+    test('PATCH /api/v1/me/privacy updates user privacyConsent', () async {
+      final token =
+          await loginAs('emma.student@poltekkes-tsm.ac.id', 'ToeflDemo2026!');
+      final patchRes = await sendJson(
+        'PATCH',
+        '/api/v1/me/privacy',
+        token: token,
+        body: <String, dynamic>{
+          'voiceRetention': false,
+          'campusAnalytics': true,
+        },
+      );
+      expect(patchRes['statusCode'], 200);
+      final data = patchRes['body']['data'] as Map<String, dynamic>;
+      expect(data['voiceRetention'], isFalse);
+
+      final meRes = await sendJson('GET', '/api/v1/me', token: token);
+      expect(meRes['statusCode'], 200);
+      final consent = (meRes['body']['data'] as Map<String, dynamic>)['privacyConsent']
+          as Map<String, dynamic>;
+      expect(consent['voiceRetention'], isFalse);
+    });
   });
 }

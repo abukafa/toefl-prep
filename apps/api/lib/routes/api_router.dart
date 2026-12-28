@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:shelf/shelf.dart';
@@ -8,6 +9,7 @@ import '../db/mongo_schema.dart';
 import '../middleware/ai_credit_guard.dart';
 import '../middleware/auth_middleware.dart';
 import '../repositories/toefl_repository.dart';
+import '../services/media_storage_service.dart';
 import '../utils/http_response.dart';
 import '../utils/token_service.dart';
 
@@ -16,11 +18,15 @@ class ToeflApiRouter {
   ToeflApiRouter({
     required this.repository,
     required this.tokenService,
-  }) : _aiCreditGuard = AiCreditGuardMiddleware(repository);
+    MediaStorageService? mediaStorageService,
+  })  : _aiCreditGuard = AiCreditGuardMiddleware(repository),
+        _mediaStorage = mediaStorageService ??
+            MediaStorageService(MediaStorageConfig.fromEnvironment());
 
   final ToeflRepository repository;
   final TokenService tokenService;
   final AiCreditGuardMiddleware _aiCreditGuard;
+  final MediaStorageService _mediaStorage;
 
   Handler get handler {
     final router = Router();
@@ -38,6 +44,10 @@ class ToeflApiRouter {
     // 4.1 Auth & Profile
     router.post('/api/v1/auth/login', _loginHandler);
     router.get('/api/v1/me', Pipeline().addMiddleware(auth).addHandler(_meHandler));
+    router.patch(
+      '/api/v1/me/privacy',
+      Pipeline().addMiddleware(auth).addHandler(_updatePrivacyHandler),
+    );
 
     // 4.2 Drills & Attempts
     router.get(
@@ -65,6 +75,17 @@ class ToeflApiRouter {
       '/api/v1/lab-sync/handoff',
       Pipeline().addMiddleware(auth).addHandler(_labHandoffHandler),
     );
+
+    // Media Presign & Local Dev Upload/Playback
+    router.post(
+      '/api/v1/media/presign',
+      Pipeline().addMiddleware(auth).addHandler(_mediaPresignHandler),
+    );
+    router.put(
+      '/api/v1/media/upload',
+      Pipeline().addMiddleware(auth).addHandler(_mediaLocalUploadHandler),
+    );
+    router.get('/api/v1/media/file', _mediaLocalServeHandler);
 
     // 4.4 Cohort Analytics
     router.get(
@@ -179,6 +200,36 @@ class ToeflApiRouter {
         'cohortId': cohortId,
       },
     });
+  }
+
+  Future<Response> _updatePrivacyHandler(Request request) async {
+    final claims = getAuthClaims(request)!;
+    final body = await _readJsonBody(request);
+    if (body == null) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Request body must be a valid JSON object.',
+      );
+    }
+    final voiceRetention = body['voiceRetention'] as bool?;
+    final campusAnalytics = body['campusAnalytics'] as bool?;
+    if (voiceRetention == null && campusAnalytics == null) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Provide voiceRetention or campusAnalytics boolean.',
+      );
+    }
+    final updated = await repository.updateUserPrivacyConsent(
+      userId: claims.userId,
+      voiceRetention: voiceRetention,
+      campusAnalytics: campusAnalytics,
+    );
+    if (updated == null) {
+      return ApiResponse.error(404, code: 'NOT_FOUND', message: 'User not found.');
+    }
+    return ApiResponse.ok(updated);
   }
 
   Future<Response> _meHandler(Request request) async {
@@ -595,6 +646,123 @@ class ToeflApiRouter {
             'attachment; filename="toefl-cohort-report.csv"',
       },
       body: buffer.toString(),
+    );
+  }
+
+  Future<Response> _mediaPresignHandler(Request request) async {
+    final claims = getAuthClaims(request)!;
+    final body = await _readJsonBody(request);
+    if (body == null) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Request body must be a valid JSON object.',
+      );
+    }
+
+    final ext = (body['extension'] as String?)?.trim().toLowerCase() ?? 'm4a';
+    final contentType =
+        (body['contentType'] as String?)?.trim() ?? 'audio/mp4';
+    final storageKey = _mediaStorage.buildSpeakingStorageKey(
+      userId: claims.userId,
+      extension: ext,
+    );
+
+    final hasS3Creds = _mediaStorage.config.accessKeyId.isNotEmpty &&
+        _mediaStorage.config.secretAccessKey.isNotEmpty;
+
+    if (hasS3Creds) {
+      final presigned = _mediaStorage.generatePresignedPutUrl(
+        storageKey: storageKey,
+        contentType: contentType,
+      );
+      return ApiResponse.ok(<String, dynamic>{
+        'mode': 's3',
+        'uploadUrl': presigned.url,
+        'method': presigned.method,
+        'storageKey': presigned.storageKey,
+        'cdnUrl': _mediaStorage.buildPublicUrl(presigned.storageKey),
+        'headers': presigned.headers,
+        'expiresAt': presigned.expiresAt.toUtc().toIso8601String(),
+      });
+    }
+
+    final encodedKey = Uri.encodeQueryComponent(storageKey);
+    return ApiResponse.ok(<String, dynamic>{
+      'mode': 'local',
+      'uploadUrl': '/api/v1/media/upload?key=$encodedKey',
+      'method': 'PUT',
+      'storageKey': storageKey,
+      'cdnUrl': '/api/v1/media/file?key=$encodedKey',
+      'headers': <String, String>{'content-type': contentType},
+      'expiresAt': DateTime.now()
+          .toUtc()
+          .add(const Duration(minutes: 15))
+          .toIso8601String(),
+    });
+  }
+
+  Future<Response> _mediaLocalUploadHandler(Request request) async {
+    final key = request.url.queryParameters['key']?.trim() ?? '';
+    if (key.isEmpty || key.contains('..')) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Valid storage key is required.',
+      );
+    }
+
+    final chunks = <int>[];
+    await for (final chunk in request.read()) {
+      chunks.addAll(chunk);
+    }
+    if (chunks.isEmpty) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Empty audio payload.',
+      );
+    }
+
+    final file = File('.local_media/$key');
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(chunks, flush: true);
+
+    return ApiResponse.ok(<String, dynamic>{
+      'storageKey': key,
+      'sizeBytes': chunks.length,
+      'cdnUrl': '/api/v1/media/file?key=${Uri.encodeQueryComponent(key)}',
+    });
+  }
+
+  Future<Response> _mediaLocalServeHandler(Request request) async {
+    final key = request.url.queryParameters['key']?.trim() ?? '';
+    if (key.isEmpty || key.contains('..')) {
+      return ApiResponse.error(
+        400,
+        code: 'VALIDATION_ERROR',
+        message: 'Valid storage key is required.',
+      );
+    }
+    final file = File('.local_media/$key');
+    if (!await file.exists()) {
+      return ApiResponse.error(
+        404,
+        code: 'NOT_FOUND',
+        message: 'Media asset not found.',
+      );
+    }
+    final lower = key.toLowerCase();
+    final contentType = lower.endsWith('.wav')
+        ? 'audio/wav'
+        : lower.endsWith('.webm')
+            ? 'audio/webm'
+            : lower.endsWith('.mp3')
+                ? 'audio/mpeg'
+                : 'audio/mp4';
+    return Response.ok(
+      await file.readAsBytes(),
+      headers: <String, String>{'content-type': contentType},
     );
   }
 

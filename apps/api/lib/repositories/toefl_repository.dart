@@ -91,6 +91,11 @@ abstract class ToeflRepository {
 
   Future<Map<String, dynamic>?> findUserByEmail(String email);
   Future<Map<String, dynamic>?> findUserById(String id);
+  Future<Map<String, dynamic>?> updateUserPrivacyConsent({
+    required String userId,
+    bool? voiceRetention,
+    bool? campusAnalytics,
+  });
   Future<Map<String, dynamic>?> getCohortById(String id);
 
   Future<PaginatedResult<Map<String, dynamic>>> listDrills({
@@ -258,6 +263,30 @@ class InMemoryToeflRepository implements ToeflRepository {
   Future<Map<String, dynamic>?> findUserById(String id) async {
     for (final u in _users) {
       if (u['_id'] == id) return _cloneMap(u);
+    }
+    return null;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> updateUserPrivacyConsent({
+    required String userId,
+    bool? voiceRetention,
+    bool? campusAnalytics,
+  }) async {
+    for (final u in _users) {
+      if (u['_id'] == userId) {
+        final current =
+            (u['privacyConsent'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+        final updated = <String, dynamic>{
+          'voiceRetention':
+              voiceRetention ?? (current['voiceRetention'] as bool? ?? true),
+          'campusAnalytics':
+              campusAnalytics ?? (current['campusAnalytics'] as bool? ?? true),
+          'updatedAt': DateTime.now().toUtc().toIso8601String(),
+        };
+        u['privacyConsent'] = updated;
+        return _cloneMap(updated);
+      }
     }
     return null;
   }
@@ -1017,6 +1046,30 @@ class MongoToeflRepository implements ToeflRepository {
   }
 
   @override
+  Future<Map<String, dynamic>?> updateUserPrivacyConsent({
+    required String userId,
+    bool? voiceRetention,
+    bool? campusAnalytics,
+  }) async {
+    final oid = _tryOid(userId);
+    if (oid == null) return null;
+    final setMap = <String, dynamic>{
+      'privacyConsent.updatedAt': DateTime.now().toUtc(),
+      if (voiceRetention != null) 'privacyConsent.voiceRetention': voiceRetention,
+      if (campusAnalytics != null)
+        'privacyConsent.campusAnalytics': campusAnalytics,
+    };
+    final updated = await _db.collection(MongoCollections.users).findAndModify(
+          query: <String, dynamic>{'_id': oid},
+          update: <String, dynamic>{r'$set': setMap},
+          returnNew: true,
+        );
+    if (updated == null) return null;
+    final normalized = _normalizeDoc(updated);
+    return normalized['privacyConsent'] as Map<String, dynamic>?;
+  }
+
+  @override
   Future<Map<String, dynamic>?> getCohortById(String id) async {
     final oid = _tryOid(id);
     if (oid == null) return null;
@@ -1339,12 +1392,98 @@ class MongoToeflRepository implements ToeflRepository {
                 .round() /
             10.0;
 
+    final targetAchievedCount = studentDocs.where((u) {
+      final current = (u['currentBand'] as num?)?.toDouble() ?? 0.0;
+      final target = (u['targetBand'] as num?)?.toDouble() ?? 5.5;
+      return current >= target && target > 0;
+    }).length;
+    final targetAchievedPercent = studentDocs.isEmpty
+        ? 0.0
+        : ((targetAchievedCount / studentDocs.length) * 1000).round() / 10.0;
+
+    final attemptDocs = cohortOid == null
+        ? <Map<String, dynamic>>[]
+        : await _db
+            .collection(MongoCollections.attempts)
+            .find(where.eq('cohortId', cohortOid))
+            .toList();
+
+    final pendingAiReviews = attemptDocs
+        .where((a) => a['aiEvaluation'] != null && a['lecturerOverride'] == null)
+        .length;
+
+    // Map questionId -> section & difficultyBand for real skill breakdown
+    final questionIds = attemptDocs
+        .map((a) => a['questionId'])
+        .whereType<ObjectId>()
+        .toSet()
+        .toList();
+    final questionMap = <String, Map<String, dynamic>>{};
+    if (questionIds.isNotEmpty) {
+      final qDocs = await _db
+          .collection(MongoCollections.questions)
+          .find(where.oneFrom('_id', questionIds))
+          .toList();
+      for (final q in qDocs) {
+        final norm = _normalizeDoc(q);
+        questionMap[norm['_id'] as String] = norm;
+      }
+    }
+
+    final sectionSums = <String, double>{};
+    final sectionCounts = <String, int>{};
+    final dailySums = <String, double>{};
+    final dailyCounts = <String, int>{};
+
+    for (final rawAttempt in attemptDocs) {
+      final a = _normalizeDoc(rawAttempt);
+      final q = questionMap[a['questionId'] as String? ?? ''];
+      final section = q?['section'] as String?;
+      double? score;
+
+      final override = a['lecturerOverride'] as Map<String, dynamic>?;
+      final aiEval = a['aiEvaluation'] as Map<String, dynamic>?;
+      if (override != null && override['bandScore'] is num) {
+        score = (override['bandScore'] as num).toDouble();
+      } else if (aiEval != null && aiEval['bandScore'] is num) {
+        score = (aiEval['bandScore'] as num).toDouble();
+      } else if (a['isCorrect'] is bool) {
+        final diff = (q?['difficultyBand'] as num?)?.toDouble() ?? 4.5;
+        score = (a['isCorrect'] as bool) ? diff : max(1.0, diff - 1.0);
+      }
+
+      if (score != null) {
+        if (section != null) {
+          sectionSums[section] = (sectionSums[section] ?? 0.0) + score;
+          sectionCounts[section] = (sectionCounts[section] ?? 0) + 1;
+        }
+        final createdAt = a['createdAt'] as String? ?? '';
+        if (createdAt.length >= 10) {
+          final dayKey = createdAt.substring(0, 10);
+          dailySums[dayKey] = (dailySums[dayKey] ?? 0.0) + score;
+          dailyCounts[dayKey] = (dailyCounts[dayKey] ?? 0) + 1;
+        }
+      }
+    }
+
+    double skillAvg(String section) {
+      final count = sectionCounts[section] ?? 0;
+      if (count == 0) return avgBand;
+      return ((sectionSums[section]! / count) * 10).round() / 10.0;
+    }
+
     final now = DateTime.now().toUtc();
-    final trend = List<Map<String, dynamic>>.generate(min(days, 7), (i) {
-      final day = now.subtract(Duration(days: min(days, 7) - 1 - i));
+    final trendDays = min(days, 7);
+    final trend = List<Map<String, dynamic>>.generate(trendDays, (i) {
+      final day = now.subtract(Duration(days: trendDays - 1 - i));
+      final dayKey = day.toIso8601String().substring(0, 10);
+      final count = dailyCounts[dayKey] ?? 0;
+      final dayAvg = count == 0
+          ? avgBand
+          : ((dailySums[dayKey]! / count) * 10).round() / 10.0;
       return <String, dynamic>{
-        'date': day.toIso8601String().substring(0, 10),
-        'averageBand': avgBand,
+        'date': dayKey,
+        'averageBand': dayAvg,
       };
     });
 
@@ -1354,14 +1493,14 @@ class MongoToeflRepository implements ToeflRepository {
       'summary': <String, dynamic>{
         'activeStudents': studentDocs.length,
         'averageBand': avgBand,
-        'targetAchievedPercent': 0.0,
-        'pendingAiReviews': 0,
+        'targetAchievedPercent': targetAchievedPercent,
+        'pendingAiReviews': pendingAiReviews,
       },
       'skillBreakdown': <String, dynamic>{
-        'reading': avgBand,
-        'listening': avgBand,
-        'speaking': avgBand,
-        'writing': avgBand,
+        'reading': skillAvg(QuestionSections.reading),
+        'listening': skillAvg(QuestionSections.listening),
+        'speaking': skillAvg(QuestionSections.speaking),
+        'writing': skillAvg(QuestionSections.writing),
       },
       'bandTrend': trend,
     };

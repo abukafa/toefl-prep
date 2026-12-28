@@ -84,12 +84,36 @@ class _DrillsScreenState extends ConsumerState<DrillsScreen> {
           Expanded(
             child: drillsAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (_, __) =>
-                  const Center(child: Text('Unable to load drills')),
+              error: (err, _) => Padding(
+                padding: const EdgeInsets.all(AppSpacing.xl),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    FeedbackBanner(
+                      title: 'Unable to load drills',
+                      reason: err.toString(),
+                      tone: FeedbackTone.error,
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    PrimaryCtaButton(
+                      label: 'Retry',
+                      onPressed: () =>
+                          ref.invalidate(drillsProvider(_selectedSection)),
+                    ),
+                  ],
+                ),
+              ),
               data: (drills) {
                 if (drills.isEmpty) {
-                  return const Center(
-                    child: Text('No drills available in this section.'),
+                  return const Padding(
+                    padding: EdgeInsets.all(AppSpacing.xl),
+                    child: Center(
+                      child: FeedbackBanner(
+                        title: 'No drills available',
+                        reason: 'No published drills found for this section.',
+                        tone: FeedbackTone.info,
+                      ),
+                    ),
                   );
                 }
 

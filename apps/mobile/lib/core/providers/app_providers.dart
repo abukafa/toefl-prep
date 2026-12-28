@@ -14,8 +14,116 @@ final offlineCacheServiceProvider = Provider<OfflineCacheService>((ref) {
 });
 
 final apiClientProvider = Provider<ApiClient>((ref) {
-  return ApiClient(cache: ref.watch(offlineCacheServiceProvider));
+  return ApiClient(
+    cache: ref.watch(offlineCacheServiceProvider),
+    onUnauthorized: () {
+      ref.read(authControllerProvider.notifier).handleUnauthorized();
+    },
+  );
 });
+
+/// State autentikasi aplikasi berbasis JWT session.
+class AuthState {
+  const AuthState({
+    required this.isAuthenticated,
+    this.role = 'student',
+    this.isLoading = false,
+    this.errorMessage,
+  });
+
+  final bool isAuthenticated;
+  final String role;
+  final bool isLoading;
+  final String? errorMessage;
+
+  bool get hasAccess => isAuthenticated;
+  bool get isStaff => role == 'admin' || role == 'lecturer';
+
+  AuthState copyWith({
+    bool? isAuthenticated,
+    String? role,
+    bool? isLoading,
+    String? errorMessage,
+    bool clearError = false,
+  }) {
+    return AuthState(
+      isAuthenticated: isAuthenticated ?? this.isAuthenticated,
+      role: role ?? this.role,
+      isLoading: isLoading ?? this.isLoading,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+    );
+  }
+}
+
+class AuthController extends Notifier<AuthState> {
+  @override
+  AuthState build() {
+    final cache = ref.watch(offlineCacheServiceProvider);
+    final token = cache.getAuthToken();
+    final role = cache.getAuthRole() ?? 'student';
+    return AuthState(
+      isAuthenticated: token != null && token.isNotEmpty,
+      role: role,
+    );
+  }
+
+  Future<bool> login({
+    required String email,
+    required String password,
+  }) async {
+    state = state.copyWith(isLoading: true, clearError: true);
+    try {
+      await ref.read(apiClientProvider).login(
+            email: email,
+            password: password,
+          );
+      final role = ref.read(offlineCacheServiceProvider).getAuthRole() ?? 'student';
+      state = AuthState(
+        isAuthenticated: true,
+        role: role,
+        isLoading: false,
+      );
+      ref.invalidate(profileProvider);
+      ref.invalidate(drillsProvider);
+      ref.invalidate(cohortAnalyticsProvider);
+      return true;
+    } on ApiException catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: e.message,
+      );
+      return false;
+    } catch (_) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: 'Unable to sign in. Please try again.',
+      );
+      return false;
+    }
+  }
+
+  Future<void> logout() async {
+    await ref.read(apiClientProvider).logout();
+    state = const AuthState(
+      isAuthenticated: false,
+      isLoading: false,
+    );
+    ref.invalidate(profileProvider);
+  }
+
+  void handleUnauthorized() {
+    if (!state.isAuthenticated) return;
+    state = const AuthState(
+      isAuthenticated: false,
+      isLoading: false,
+      errorMessage: 'Session expired. Please sign in again.',
+    );
+  }
+}
+
+final authControllerProvider = NotifierProvider<AuthController, AuthState>(
+  AuthController.new,
+);
 
 class ProfileNotifier extends AsyncNotifier<UserProfile> {
   @override
@@ -53,6 +161,13 @@ class ProfileNotifier extends AsyncNotifier<UserProfile> {
     if (current == null) return;
     await ref.read(offlineCacheServiceProvider).setVoiceRetentionConsent(value);
     state = AsyncData(current.copyWith(voiceRetentionConsent: value));
+    try {
+      await ref.read(apiClientProvider).updatePrivacyConsent(
+            voiceRetention: value,
+          );
+    } catch (_) {
+      // Keep local state if offline; backend sync will retry next change.
+    }
   }
 
   Future<void> setCampusAnalyticsConsent(bool value) async {
@@ -60,6 +175,13 @@ class ProfileNotifier extends AsyncNotifier<UserProfile> {
     if (current == null) return;
     await ref.read(offlineCacheServiceProvider).setCampusAnalyticsConsent(value);
     state = AsyncData(current.copyWith(campusAnalyticsConsent: value));
+    try {
+      await ref.read(apiClientProvider).updatePrivacyConsent(
+            campusAnalytics: value,
+          );
+    } catch (_) {
+      // Keep local state if offline.
+    }
   }
 }
 

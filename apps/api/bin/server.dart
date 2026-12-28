@@ -23,7 +23,7 @@ Future<void> main(List<String> args) async {
     enableRequestLogging: true,
   );
 
-  final portStr = env['PORT'] ?? Platform.environment['PORT'] ?? '8080';
+  final portStr = Platform.environment['PORT'] ?? env['PORT'] ?? '8080';
   final port = int.tryParse(portStr) ?? 8080;
   final server = await serve(handler, InternetAddress.anyIPv4, port);
   print(

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../features/admin/admin_dashboard_screen.dart';
+import '../../features/auth/login_screen.dart';
 import '../../features/cohort/cohort_screen.dart';
 import '../../features/cohort/streak_celebration_screen.dart';
 import '../../features/drills/drill_runner_screen.dart';
@@ -9,12 +11,88 @@ import '../../features/drills/drills_screen.dart';
 import '../../features/home/home_screen.dart';
 import '../../features/lab_sync/lab_sync_screen.dart';
 import '../../features/speak/speak_screen.dart';
+import '../providers/app_providers.dart';
 import '../theme/app_tokens.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
+  final authRefresh = ValueNotifier<int>(0);
+  ref.listen<AuthState>(authControllerProvider, (_, __) {
+    authRefresh.value++;
+  });
+  ref.onDispose(authRefresh.dispose);
+
   return GoRouter(
     initialLocation: '/home',
+    refreshListenable: authRefresh,
+    redirect: (context, state) {
+      final auth = ref.read(authControllerProvider);
+      final hasAccess = auth.hasAccess;
+      final isLoggingIn = state.matchedLocation == '/login';
+
+      if (!hasAccess && !isLoggingIn) {
+        return '/login';
+      }
+      if (hasAccess && isLoggingIn) {
+        return auth.isStaff ? '/admin/overview' : '/home';
+      }
+      if (hasAccess && auth.isStaff && state.matchedLocation == '/home') {
+        return '/admin/overview';
+      }
+      if (hasAccess &&
+          !auth.isStaff &&
+          state.matchedLocation.startsWith('/admin')) {
+        return '/home';
+      }
+      return null;
+    },
     routes: [
+      GoRoute(
+        path: '/login',
+        builder: (context, state) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: '/admin',
+        redirect: (context, state) => '/admin/overview',
+      ),
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) {
+          return AdminShellScaffold(navigationShell: navigationShell);
+        },
+        branches: [
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/admin/overview',
+                builder: (context, state) => const AdminOverviewPage(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/admin/questions',
+                builder: (context, state) => const AdminQuestionsPage(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/admin/mock-lab',
+                builder: (context, state) => const AdminMockLabPage(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/admin/reports',
+                builder: (context, state) => const AdminReportsPage(),
+              ),
+            ],
+          ),
+        ],
+      ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {
           return _AppShellScaffold(navigationShell: navigationShell);

@@ -72,18 +72,18 @@ class UserProfile {
 
     return UserProfile(
       id: json['id'] as String? ?? '',
-      name: json['name'] as String? ?? 'Emma',
+      name: json['name'] as String? ?? '',
       email: json['email'] as String? ?? '',
       role: json['role'] as String? ?? 'student',
-      cohortName: cohort['name'] as String? ?? 'Class TOEFL-A (MVP Pilot)',
-      institution: cohort['institution'] as String? ?? 'UPT Bahasa Poltekkes Tasikmalaya',
-      targetBand: (json['targetBand'] as num?)?.toDouble() ?? 5.5,
-      currentBand: (json['currentBand'] as num?)?.toDouble() ?? 4.2,
-      todayMinutes: (summary['todayMinutes'] as num?)?.toInt() ?? 18,
-      totalHours: (summary['totalHours'] as num?)?.toDouble() ?? 14.5,
-      streakDays: (summary['streakDays'] as num?)?.toInt() ?? 7,
-      aiCreditsUsed: (credits['used'] as num?)?.toInt() ?? 7,
-      aiCreditsLimit: (credits['limit'] as num?)?.toInt() ?? 25,
+      cohortName: cohort['name'] as String? ?? '',
+      institution: cohort['institution'] as String? ?? '',
+      targetBand: (json['targetBand'] as num?)?.toDouble() ?? 0.0,
+      currentBand: (json['currentBand'] as num?)?.toDouble() ?? 0.0,
+      todayMinutes: (summary['todayMinutes'] as num?)?.toInt() ?? 0,
+      totalHours: (summary['totalHours'] as num?)?.toDouble() ?? 0.0,
+      streakDays: (summary['streakDays'] as num?)?.toInt() ?? 0,
+      aiCreditsUsed: (credits['used'] as num?)?.toInt() ?? 0,
+      aiCreditsLimit: (credits['limit'] as num?)?.toInt() ?? 0,
       voiceRetentionConsent: consent['voiceRetention'] as bool? ?? true,
       campusAnalyticsConsent: consent['campusAnalytics'] as bool? ?? true,
     );
@@ -106,6 +106,40 @@ class QuestionOption {
   Map<String, dynamic> toJson() => {'id': id, 'label': label};
 }
 
+class MediaAsset {
+  const MediaAsset({
+    required this.id,
+    required this.type,
+    required this.cdnUrl,
+    this.durationSec,
+    this.mimeType,
+  });
+
+  final String id;
+  final String type;
+  final String cdnUrl;
+  final int? durationSec;
+  final String? mimeType;
+
+  factory MediaAsset.fromJson(Map<String, dynamic> json) {
+    return MediaAsset(
+      id: json['id'] as String? ?? '',
+      type: json['type'] as String? ?? 'audio',
+      cdnUrl: json['cdnUrl'] as String? ?? '',
+      durationSec: (json['durationSec'] as num?)?.toInt(),
+      mimeType: json['mimeType'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'type': type,
+    'cdnUrl': cdnUrl,
+    'durationSec': durationSec,
+    'mimeType': mimeType,
+  };
+}
+
 class QuestionItem {
   const QuestionItem({
     required this.id,
@@ -114,6 +148,7 @@ class QuestionItem {
     required this.difficultyBand,
     required this.prompt,
     this.passage,
+    this.media,
     required this.options,
     this.correctAnswer,
     this.explanation,
@@ -126,6 +161,7 @@ class QuestionItem {
   final double difficultyBand;
   final String prompt;
   final String? passage;
+  final MediaAsset? media;
   final List<QuestionOption> options;
   final String? correctAnswer;
   final String? explanation;
@@ -133,6 +169,7 @@ class QuestionItem {
 
   factory QuestionItem.fromJson(Map<String, dynamic> json) {
     final rawOptions = json['options'] as List<dynamic>? ?? const [];
+    final rawMedia = json['media'] as Map<String, dynamic>?;
     return QuestionItem(
       id: json['id'] as String? ?? '',
       section: json['section'] as String? ?? 'reading',
@@ -140,6 +177,7 @@ class QuestionItem {
       difficultyBand: (json['difficultyBand'] as num?)?.toDouble() ?? 4.5,
       prompt: json['prompt'] as String? ?? '',
       passage: json['passage'] as String?,
+      media: rawMedia != null ? MediaAsset.fromJson(rawMedia) : null,
       options: rawOptions
           .map((e) => QuestionOption.fromJson(e as Map<String, dynamic>))
           .toList(),
@@ -156,6 +194,7 @@ class QuestionItem {
     'difficultyBand': difficultyBand,
     'prompt': prompt,
     'passage': passage,
+    'media': media?.toJson(),
     'options': options.map((e) => e.toJson()).toList(),
     'correctAnswer': correctAnswer,
     'explanation': explanation,
@@ -319,7 +358,7 @@ class LabHandoffSession {
 
   factory LabHandoffSession.fromJson(Map<String, dynamic> json) {
     return LabHandoffSession(
-      code: json['code'] as String? ?? 'TFL842',
+      code: json['code'] as String? ?? '',
       status: json['status'] as String? ?? 'active',
       drillId: json['drillId'] as String? ?? '',
       mode: json['mode'] as String? ?? 'full_mock',
@@ -343,7 +382,7 @@ class BandTrendPoint {
     return BandTrendPoint(
       dayLabel: dayLabel,
       date: json['date'] as String? ?? '',
-      averageBand: (json['averageBand'] as num?)?.toDouble() ?? 4.2,
+      averageBand: (json['averageBand'] as num?)?.toDouble() ?? 0.0,
     );
   }
 }
@@ -383,19 +422,70 @@ class CohortAnalytics {
 
     return CohortAnalytics(
       cohortId: json['cohortId'] as String? ?? '',
-      cohortName: json['cohortName'] as String? ?? 'Class TOEFL-A (MVP Pilot)',
-      activeStudents: (summary['activeStudents'] as num?)?.toInt() ?? 48,
-      averageBand: (summary['averageBand'] as num?)?.toDouble() ?? 4.5,
-      targetAchievedPercent: (summary['targetAchievedPercent'] as num?)?.toDouble() ?? 31.2,
-      pendingAiReviews: (summary['pendingAiReviews'] as num?)?.toInt() ?? 5,
-      readingBand: (skills['reading'] as num?)?.toDouble() ?? 4.9,
-      listeningBand: (skills['listening'] as num?)?.toDouble() ?? 4.4,
-      speakingBand: (skills['speaking'] as num?)?.toDouble() ?? 4.2,
-      writingBand: (skills['writing'] as num?)?.toDouble() ?? 4.5,
+      cohortName: json['cohortName'] as String? ?? '',
+      activeStudents: (summary['activeStudents'] as num?)?.toInt() ?? 0,
+      averageBand: (summary['averageBand'] as num?)?.toDouble() ?? 0.0,
+      targetAchievedPercent:
+          (summary['targetAchievedPercent'] as num?)?.toDouble() ?? 0.0,
+      pendingAiReviews: (summary['pendingAiReviews'] as num?)?.toInt() ?? 0,
+      readingBand: (skills['reading'] as num?)?.toDouble() ?? 0.0,
+      listeningBand: (skills['listening'] as num?)?.toDouble() ?? 0.0,
+      speakingBand: (skills['speaking'] as num?)?.toDouble() ?? 0.0,
+      writingBand: (skills['writing'] as num?)?.toDouble() ?? 0.0,
       bandTrend: List.generate(rawTrend.length, (i) {
         final label = i < days.length ? days[i] : 'D${i + 1}';
         return BandTrendPoint.fromJson(rawTrend[i] as Map<String, dynamic>, label);
       }),
+    );
+  }
+}
+
+class AdminQuestionItem {
+  const AdminQuestionItem({
+    required this.id,
+    required this.section,
+    required this.subSkill,
+    required this.difficultyBand,
+    required this.prompt,
+    this.passage,
+    required this.options,
+    this.correctAnswer,
+    required this.explanation,
+    this.rubricHint,
+    required this.status,
+    required this.version,
+  });
+
+  final String id;
+  final String section;
+  final String subSkill;
+  final double difficultyBand;
+  final String prompt;
+  final String? passage;
+  final List<QuestionOption> options;
+  final String? correctAnswer;
+  final String explanation;
+  final String? rubricHint;
+  final String status;
+  final int version;
+
+  factory AdminQuestionItem.fromJson(Map<String, dynamic> json) {
+    final rawOptions = json['options'] as List<dynamic>? ?? const [];
+    return AdminQuestionItem(
+      id: json['id'] as String? ?? '',
+      section: json['section'] as String? ?? 'reading',
+      subSkill: json['subSkill'] as String? ?? '',
+      difficultyBand: (json['difficultyBand'] as num?)?.toDouble() ?? 4.5,
+      prompt: json['prompt'] as String? ?? '',
+      passage: json['passage'] as String?,
+      options: rawOptions
+          .map((e) => QuestionOption.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      correctAnswer: json['correctAnswer']?.toString(),
+      explanation: json['explanation'] as String? ?? '',
+      rubricHint: json['rubricHint'] as String?,
+      status: json['status'] as String? ?? 'published',
+      version: (json['version'] as num?)?.toInt() ?? 1,
     );
   }
 }

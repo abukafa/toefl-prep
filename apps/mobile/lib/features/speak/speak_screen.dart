@@ -1,12 +1,17 @@
 import 'dart:async';
 
+import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:record/record.dart';
 
 import '../../core/models/toefl_models.dart';
+import '../../core/network/api_client.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_tokens.dart';
+import '../../core/utils/audio_bytes_helper.dart';
 import '../../shared/widgets/shared_widgets.dart';
 
 class SpeakScreen extends ConsumerStatefulWidget {
@@ -18,22 +23,31 @@ class SpeakScreen extends ConsumerStatefulWidget {
 
 class _SpeakScreenState extends ConsumerState<SpeakScreen> {
   static const int _maxSeconds = 60;
-  static const List<String> _liveSegments = [
-    'The professor explains how urban heat islands...',
-    'raise nighttime city temperatures compared to rural areas,',
-    'mainly due to dark asphalt surfaces and reduced vegetation.',
-  ];
-
+  final AudioRecorder _recorder = AudioRecorder();
+  final AudioPlayer _player = AudioPlayer();
   bool _isRecording = false;
   bool _isDiagnosing = false;
+  bool _isPlayingPlayback = false;
+  String? _recordedAudioUrl;
   int _seconds = 0;
   Timer? _timer;
   String _transcript = 'Tap the microphone to start your 60-second summary.';
   SpeakingDiagnostic? _diagnostic;
 
   @override
+  void initState() {
+    super.initState();
+    _player.onPlayerStateChanged.listen((state) {
+      if (!mounted) return;
+      setState(() => _isPlayingPlayback = state == PlayerState.playing);
+    });
+  }
+
+  @override
   void dispose() {
     _timer?.cancel();
+    _recorder.dispose();
+    _player.dispose();
     super.dispose();
   }
 
@@ -49,19 +63,62 @@ class _SpeakScreenState extends ConsumerState<SpeakScreen> {
       return;
     }
 
-    final status = await Permission.microphone.status;
-    if (!status.isGranted) {
-      final result = await Permission.microphone.request();
-      if (!result.isGranted) {
-        if (mounted) {
-          await _showMicRationaleDialog(permanentlyDenied: result.isPermanentlyDenied);
+    if (_isPlayingPlayback) {
+      await _player.stop();
+    }
+
+    bool hasMicPermission = false;
+    if (kIsWeb) {
+      hasMicPermission = await _recorder.hasPermission();
+    } else {
+      final status = await Permission.microphone.status;
+      if (status.isGranted) {
+        hasMicPermission = true;
+      } else {
+        final result = await Permission.microphone.request();
+        hasMicPermission = result.isGranted;
+        if (!hasMicPermission && mounted) {
+          await _showMicRationaleDialog(
+            permanentlyDenied: result.isPermanentlyDenied,
+          );
+          return;
         }
-        return;
       }
+    }
+
+    if (!hasMicPermission) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Microphone permission is required to record.'),
+          ),
+        );
+      }
+      return;
+    }
+
+    try {
+      final tempPath = await buildTempAudioPath();
+      await _recorder.start(
+        RecordConfig(
+          encoder: kIsWeb ? AudioEncoder.opus : AudioEncoder.wav,
+          sampleRate: 16000,
+          numChannels: 1,
+        ),
+        path: tempPath,
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not start microphone: $e')),
+        );
+      }
+      return;
     }
 
     setState(() {
       _isRecording = true;
+      _recordedAudioUrl = null;
       _seconds = 0;
       _diagnostic = null;
       _transcript = 'Listening...';
@@ -76,13 +133,7 @@ class _SpeakScreenState extends ConsumerState<SpeakScreen> {
       }
       setState(() {
         _seconds++;
-        if (_seconds >= 2 && _seconds < 5) {
-          _transcript = _liveSegments[0];
-        } else if (_seconds >= 5 && _seconds < 9) {
-          _transcript = '${_liveSegments[0]} ${_liveSegments[1]}';
-        } else if (_seconds >= 9) {
-          _transcript = _liveSegments.join(' ');
-        }
+        _transcript = 'Recording... (${_seconds}s / ${_maxSeconds}s)';
       });
     });
   }
@@ -94,26 +145,72 @@ class _SpeakScreenState extends ConsumerState<SpeakScreen> {
       _isDiagnosing = true;
     });
 
-    final result = await ref
-        .read(apiClientProvider)
-        .diagnoseSpeaking(
-          questionId: 'q_sp_1',
-          drillId: 'speaking_summary',
-          durationSec: _seconds == 0 ? 15 : _seconds,
-        );
+    try {
+      final recordedPath = await _recorder.stop();
+      String? uploadedStorageKey;
+      String? uploadedCdnUrl;
 
-    ref
-        .read(profileProvider.notifier)
-        .updateAiCreditsUsed(result.creditsUsed);
+      if (recordedPath != null && recordedPath.isNotEmpty) {
+        final bytes = await readRecordedAudioBytes(recordedPath);
+        if (bytes != null && bytes.isNotEmpty) {
+          final uploaded = await ref
+              .read(apiClientProvider)
+              .presignAndUploadAudio(
+                bytes: bytes,
+                extension: kIsWeb ? 'webm' : 'wav',
+                contentType: kIsWeb ? 'audio/webm' : 'audio/wav',
+              );
+          uploadedStorageKey = uploaded.storageKey;
+          uploadedCdnUrl = uploaded.cdnUrl;
+        }
+      }
 
-    if (!mounted) return;
-    setState(() {
-      _isDiagnosing = false;
-      _transcript = result.transcript;
-      _diagnostic = result;
-    });
+      final result = await ref
+          .read(apiClientProvider)
+          .diagnoseSpeaking(
+            questionId: '6650a1b2c3d4e5f600000231',
+            drillId: '6650a1b2c3d4e5f600000101',
+            durationSec: _seconds == 0 ? 15 : _seconds,
+            audioStorageKey: uploadedStorageKey,
+          );
 
-    _showDiagnosticSheet(result);
+      ref
+          .read(profileProvider.notifier)
+          .updateAiCreditsUsed(result.creditsUsed);
+
+      if (!mounted) return;
+      setState(() {
+        _isDiagnosing = false;
+        _recordedAudioUrl = uploadedCdnUrl;
+        _transcript = result.transcript;
+        _diagnostic = result;
+      });
+
+      _showDiagnosticSheet(result);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isDiagnosing = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: AppColors.errorCoral,
+        ),
+      );
+    }
+  }
+
+  Future<void> _toggleWaveformPlaybackOrRecord() async {
+    if (_isRecording || _recordedAudioUrl == null) {
+      await _toggleRecording();
+      return;
+    }
+    if (_isPlayingPlayback) {
+      await _player.pause();
+    } else {
+      await _player.play(UrlSource(_recordedAudioUrl!));
+    }
   }
 
   Future<void> _showMicRationaleDialog({required bool permanentlyDenied}) {
@@ -203,10 +300,10 @@ class _SpeakScreenState extends ConsumerState<SpeakScreen> {
           ),
           const SizedBox(height: AppSpacing.lg),
           AudioWaveformPlayer(
-            isPlaying: _isRecording,
+            isPlaying: _isRecording || _isPlayingPlayback,
             progress: _seconds / _maxSeconds,
             durationLabel: _formatTimer(_seconds),
-            onPlayPause: _toggleRecording,
+            onPlayPause: _toggleWaveformPlaybackOrRecord,
             accentColor: _isRecording ? AppColors.errorCoral : AppColors.primaryTeal,
           ),
           const SizedBox(height: AppSpacing.md),

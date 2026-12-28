@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -27,6 +28,10 @@ class _DrillRunnerScreenState extends ConsumerState<DrillRunnerScreen> {
   int _correctCount = 0;
   int _elapsedSeconds = 0;
   Timer? _timer;
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  bool _isPlayingAudio = false;
+  Duration _audioPosition = Duration.zero;
+  Duration _audioDuration = Duration.zero;
 
   @override
   void initState() {
@@ -35,11 +40,24 @@ class _DrillRunnerScreenState extends ConsumerState<DrillRunnerScreen> {
       if (!mounted || _isCompleted) return;
       setState(() => _elapsedSeconds++);
     });
+    _audioPlayer.onPlayerStateChanged.listen((state) {
+      if (!mounted) return;
+      setState(() => _isPlayingAudio = state == PlayerState.playing);
+    });
+    _audioPlayer.onPositionChanged.listen((pos) {
+      if (!mounted) return;
+      setState(() => _audioPosition = pos);
+    });
+    _audioPlayer.onDurationChanged.listen((dur) {
+      if (!mounted) return;
+      setState(() => _audioDuration = dur);
+    });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _audioPlayer.dispose();
     super.dispose();
   }
 
@@ -75,11 +93,14 @@ class _DrillRunnerScreenState extends ConsumerState<DrillRunnerScreen> {
   }
 
   Future<void> _nextQuestion(DrillPack drill) async {
+    await _audioPlayer.stop();
     if (_currentIndex + 1 < drill.questions.length) {
       setState(() {
         _currentIndex++;
         _selectedOptionId = null;
         _attemptResult = null;
+        _audioPosition = Duration.zero;
+        _audioDuration = Duration.zero;
       });
       return;
     }
@@ -105,10 +126,45 @@ class _DrillRunnerScreenState extends ConsumerState<DrillRunnerScreen> {
       body: SafeArea(
         child: drillAsync.when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (_, __) => const Center(child: Text('Failed to load drill')),
+          error: (err, _) => Padding(
+            padding: const EdgeInsets.all(AppSpacing.xl),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                FeedbackBanner(
+                  title: 'Failed to load drill',
+                  reason: err.toString(),
+                  tone: FeedbackTone.error,
+                ),
+                const SizedBox(height: AppSpacing.md),
+                PrimaryCtaButton(
+                  label: 'Retry',
+                  onPressed: () =>
+                      ref.invalidate(drillDetailProvider(widget.drillId)),
+                ),
+              ],
+            ),
+          ),
           data: (drill) {
             if (drill.questions.isEmpty) {
-              return const Center(child: Text('No questions in this drill.'));
+              return Padding(
+                padding: const EdgeInsets.all(AppSpacing.xl),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const FeedbackBanner(
+                      title: 'No questions available',
+                      reason: 'This drill pack currently has no published questions.',
+                      tone: FeedbackTone.info,
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    PrimaryCtaButton(
+                      label: 'Back to Drills',
+                      onPressed: () => context.pop(),
+                    ),
+                  ],
+                ),
+              );
             }
 
             if (_isCompleted) {
@@ -200,6 +256,35 @@ class _DrillRunnerScreenState extends ConsumerState<DrillRunnerScreen> {
                       horizontal: AppSpacing.lg,
                     ),
                     children: [
+                      if (question.media != null &&
+                          question.media!.cdnUrl.isNotEmpty) ...[
+                        AudioWaveformPlayer(
+                          isPlaying: _isPlayingAudio,
+                          progress: _audioDuration.inMilliseconds > 0
+                              ? (_audioPosition.inMilliseconds /
+                                      _audioDuration.inMilliseconds)
+                                  .clamp(0.0, 1.0)
+                              : 0.0,
+                          durationLabel: _formatTimer(
+                            _audioDuration.inSeconds > 0
+                                ? _audioDuration.inSeconds
+                                : (question.media!.durationSec ?? 0),
+                          ),
+                          onPlayPause: () => _toggleListeningAudio(question.media!),
+                          onSeek: (ratio) {
+                            if (_audioDuration.inMilliseconds > 0) {
+                              _audioPlayer.seek(
+                                Duration(
+                                  milliseconds:
+                                      (_audioDuration.inMilliseconds * ratio)
+                                          .round(),
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                        const SizedBox(height: AppSpacing.lg),
+                      ],
                       if (question.passage != null) ...[
                         Container(
                           padding: const EdgeInsets.all(AppSpacing.lg),
@@ -253,6 +338,24 @@ class _DrillRunnerScreenState extends ConsumerState<DrillRunnerScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _toggleListeningAudio(MediaAsset media) async {
+    if (_isPlayingAudio) {
+      await _audioPlayer.pause();
+      return;
+    }
+    try {
+      final resolved = ref.read(apiClientProvider).resolveMediaUrl(media.cdnUrl);
+      await _audioPlayer.play(UrlSource(resolved));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Audio stream unavailable; use the transcript below.'),
+        ),
+      );
+    }
   }
 
   Widget _buildOptionTile(DrillPack drill, QuestionItem question, int index) {

@@ -19,6 +19,48 @@ class OfflineCacheService {
   static const String _keyCurrentBand = 'toefl_local_current_band';
   static const String _keyStreakDays = 'toefl_local_streak_days';
   static const String _keyAiCreditsUsed = 'toefl_local_ai_credits_used';
+  static const String _keyAuthToken = 'toefl_auth_access_token';
+  static const String _keyAuthEmail = 'toefl_auth_email';
+  static const String _keyAuthRole = 'toefl_auth_role';
+
+  String? getAuthToken() {
+    final token = _prefs.getString(_keyAuthToken);
+    if (token == null || token.isEmpty) return null;
+    return token;
+  }
+
+  Future<void> setAuthToken(String? token) async {
+    if (token == null || token.isEmpty) {
+      await _prefs.remove(_keyAuthToken);
+    } else {
+      await _prefs.setString(_keyAuthToken, token);
+    }
+  }
+
+  String? getAuthEmail() => _prefs.getString(_keyAuthEmail);
+
+  Future<void> setAuthEmail(String? email) async {
+    if (email == null || email.isEmpty) {
+      await _prefs.remove(_keyAuthEmail);
+    } else {
+      await _prefs.setString(_keyAuthEmail, email);
+    }
+  }
+
+  String? getAuthRole() => _prefs.getString(_keyAuthRole);
+
+  Future<void> setAuthRole(String? role) async {
+    if (role == null || role.isEmpty) {
+      await _prefs.remove(_keyAuthRole);
+    } else {
+      await _prefs.setString(_keyAuthRole, role);
+    }
+  }
+
+  Future<void> clearAuthSession() async {
+    await _prefs.remove(_keyAuthToken);
+    await _prefs.remove(_keyAuthRole);
+  }
 
   Set<String> getCachedDrillIds() {
     final list = _prefs.getStringList(_keyCachedDrillIds) ?? const [];
