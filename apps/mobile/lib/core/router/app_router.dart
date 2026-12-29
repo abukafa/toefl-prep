@@ -111,7 +111,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/admin/cohorts',
-                builder: (context, state) => const AdminCohortsView(),
+                builder: (context, state) => const AdminCohortsPage(),
               ),
             ],
           ),
@@ -119,7 +119,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/admin/bands',
-                builder: (context, state) => const AdminBandConfigView(),
+                builder: (context, state) => const AdminBandsPage(),
               ),
             ],
           ),

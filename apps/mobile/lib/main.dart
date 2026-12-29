@@ -30,7 +30,7 @@ class ToeflApp extends ConsumerWidget {
     final router = ref.watch(appRouterProvider);
 
     return MaterialApp.router(
-      title: 'TOEFL',
+      title: 'TOEFL Prep • Poltekkes Tasikmalaya',
       theme: AppTheme.light,
       debugShowCheckedModeBanner: false,
       routerConfig: router,

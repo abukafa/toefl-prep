@@ -222,7 +222,7 @@ void main() {
     expect(find.text('Cohort Overview'), findsOneWidget);
     expect(find.text('Class TOEFL-A (MVP Pilot)'), findsOneWidget);
 
-    await tester.tap(find.text('Questions'));
+    await tester.tap(find.text('Quest'));
     await tester.pumpAndSettle();
 
     expect(find.text('Page 1 of 2 (20)'), findsOneWidget);

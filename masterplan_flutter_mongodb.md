@@ -1,7 +1,7 @@
-# AiraTOEFL — Masterplan Pengembangan (Antigravity)
+# TOEFL Prep — Masterplan Pengembangan (Antigravity)
 
 > **Catatan Kepatuhan & Posisi Produk:**
-> **AiraTOEFL** adalah platform persiapan dan diagnostik TOEFL *aligned* dengan standar terbaru (adaptif, tipe soal *Complete the Words*, *Build a Sentence*, *Write an Email*, dan pelaporan *band* 1.0–6.0).
+> **TOEFL Prep** adalah platform persiapan dan diagnostik TOEFL *aligned* dengan standar terbaru (adaptif, tipe soal *Complete the Words*, *Build a Sentence*, *Write an Email*, dan pelaporan *band* 1.0–6.0).
 
 ## 1. Tujuan, Konteks & Arsitektur Ringkas
 
@@ -27,9 +27,9 @@
 
   * **AI Layer:** Service terpisah untuk ASR (*Speech-to-Text*), LLM *Scoring/Diagnostics*, dengan sistem **Credit/Quota Guard** agar biaya AI terkendali.
 
-## 2. Pemetaan UI & Fitur (Berbasis Mockup Final AiraTOEFL)
+## 2. Pemetaan UI & Fitur (Berbasis Mockup Final TOEFL Prep)
 
-Semua halaman wajib mengacu pada bahasa desain `mockup` AiraTOEFL (bersih, biru-ungu akademik, tipografi tegas, kartu putih ber-shadow halus, *anti-overtext*).
+Semua halaman wajib mengacu pada bahasa desain `mockup` TOEFL Prep (bersih, biru-ungu akademik, tipografi tegas, kartu putih ber-shadow halus, *anti-overtext*).
 
 ### A. Navigasi Mobile (Bottom Bar — 5 Tab)
 
@@ -155,7 +155,7 @@ Gunakan pembagian peran **6 Agent** di bawah ini secara berurutan. Setiap agent 
 
 * **Anti-Overtext UI:** Setiap kartu di layar *mobile* maksimal memuat **1 judul pendek + 1 baris meta + 1 CTA/angka**. Penjelasan panjang hanya boleh berada di dalam *bottom sheet* atau halaman detail setelah pengguna menekan kartu.
 
-* **Design Token Tunggal:** Warna, tipografi, radius sudut, dan spacing wajib diambil dari `lib/core/theme/app_tokens.dart` (mengacu pada mockup AiraTOEFL).
+* **Design Token Tunggal:** Warna, tipografi, radius sudut, dan spacing wajib diambil dari `lib/core/theme/app_tokens.dart` (mengacu pada mockup TOEFL Prep).
 
 ### Definisi Peran Agent
 
@@ -185,7 +185,7 @@ Gunakan pembagian peran **6 Agent** di bawah ini secara berurutan. Setiap agent 
 
 #### 4. `UI_DesignSystem_Agent` (Shared Flutter Components)
 
-* **Tugas:** Menerjemahkan mockup final AiraTOEFL menjadi token & widget *reusable* di `lib/core/theme/` dan `lib/shared/widgets/` (contoh: `BandBadge`, `MetricCard`, `PrimaryCtaButton`, `AudioWaveformPlayer`, `SkillProgressBar`, `CompactHeader`).
+* **Tugas:** Menerjemahkan mockup final TOEFL Prep menjadi token & widget *reusable* di `lib/core/theme/` dan `lib/shared/widgets/` (contoh: `BandBadge`, `MetricCard`, `PrimaryCtaButton`, `AudioWaveformPlayer`, `SkillProgressBar`, `CompactHeader`).
 
 * **Output:** Pustaka komponen UI yang responsif untuk *mobile* & *web dashboard*.
 

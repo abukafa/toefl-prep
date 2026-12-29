@@ -1,11 +1,11 @@
 {
-    "name": "toefl",
-    "short_name": "toefl",
+    "name": "TOEFL Prep • Poltekkes Tasikmalaya",
+    "short_name": "TOEFL Prep",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "Your English Test Preparation Partner.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
