@@ -1,0 +1,45 @@
+name: Deploy Flutter Web to Vercel
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/mobile/**"
+      - ".github/workflows/deploy-web.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build Flutter Web
+        working-directory: apps/mobile
+        run: |
+          flutter pub get
+          if [ -n "${{ secrets.API_BASE_URL }}" ]; then
+            flutter build web --release --dart-define=API_BASE_URL="${{ secrets.API_BASE_URL }}"
+          else
+            flutter build web --release
+          fi
+          cp vercel.json build/web/vercel.json
+
+      - name: Deploy to Vercel
+        working-directory: apps/mobile/build/web
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          npm i -g vercel
+          vercel pull --yes --environment=production
+          vercel deploy --prod --yes
